@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import { NextRequest, NextResponse } from "next/server";
 import {
   detectStorageBackend,
@@ -12,11 +13,30 @@ import { LearnerSet } from "@/types/revision";
 
 export const maxDuration = 60;
 
-export async function GET() {
+function getLanUrls(req: NextRequest): string[] {
+  if (process.env.VERCEL) return [];
+  const hostHeader = req.headers.get("host") || "localhost:3000";
+  const port = hostHeader.includes(":") ? hostHeader.split(":")[1] : "3000";
+  const nets = networkInterfaces();
+  const urls: string[] = [];
+
+  for (const entries of Object.values(nets)) {
+    if (!entries) continue;
+    for (const net of entries) {
+      if (net.family === "IPv4" && !net.internal) {
+        urls.push(`http://${net.address}:${port}`);
+      }
+    }
+  }
+  return urls;
+}
+
+export async function GET(req: NextRequest) {
   const backend = detectStorageBackend();
   return NextResponse.json({
     configured: backend !== "unconfigured",
     backend,
+    lanUrls: backend === "local-file" ? getLanUrls(req) : [],
   });
 }
 

@@ -37,6 +37,8 @@ export function AccountSyncButton({ onSynced }: AccountSyncButtonProps) {
 
   // Storage health check
   const [cloudConfigured, setCloudConfigured] = useState<boolean | null>(null);
+  const [backendType, setBackendType] = useState<string | null>(null);
+  const [lanUrls, setLanUrls] = useState<string[]>([]);
 
   // Form state
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -99,8 +101,12 @@ export function AccountSyncButton({ onSynced }: AccountSyncButtonProps) {
     if (!open || cloudConfigured !== null) return;
     fetch("/api/sync")
       .then((r) => r.json())
-      .then((d: { configured?: boolean }) =>
-        setCloudConfigured(Boolean(d.configured))
+      .then(
+        (d: { configured?: boolean; backend?: string; lanUrls?: string[] }) => {
+          setCloudConfigured(Boolean(d.configured));
+          setBackendType(d.backend || null);
+          setLanUrls(Array.isArray(d.lanUrls) ? d.lanUrls : []);
+        }
       )
       .catch(() => setCloudConfigured(false));
   }, [open, cloudConfigured]);
@@ -240,6 +246,37 @@ export function AccountSyncButton({ onSynced }: AccountSyncButtonProps) {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {backendType === "local-file" && (
+              <div className="mt-4 rounded-2xl border border-indigo-500/30 bg-indigo-500/10 p-4 text-xs leading-relaxed text-indigo-200">
+                <p className="font-bold text-indigo-100">
+                  Private PC Sync Active (No Public Cloud Needed)
+                </p>
+                <p className="mt-1 text-indigo-200/90">
+                  Your account &amp; sets are stored privately on your PC in{" "}
+                  <code className="rounded bg-indigo-950/80 px-1.5 py-0.5 font-mono text-[11px]">
+                    .local-sync-vault.json
+                  </code>
+                  . Sign in with the same username &amp; passcode on your phone
+                  over the same Wi-Fi (or Tailscale).
+                </p>
+                {lanUrls.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-indigo-300">
+                      Open on phone:
+                    </span>
+                    {lanUrls.map((u) => (
+                      <code
+                        key={u}
+                        className="rounded-lg border border-indigo-400/30 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-100 select-all"
+                      >
+                        {u}
+                      </code>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {cloudConfigured === false && (
               <div className="mt-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-200">

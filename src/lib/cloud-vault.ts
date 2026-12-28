@@ -90,7 +90,7 @@ export function detectStorageBackend(): StorageBackendKind {
   if (redis.url && redis.token) {
     return "upstash-redis";
   }
-  if (process.env.NODE_ENV !== "production") {
+  if (!process.env.VERCEL || process.env.NODE_ENV !== "production") {
     return "local-file";
   }
   return "unconfigured";
