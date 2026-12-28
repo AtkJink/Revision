@@ -26,7 +26,11 @@ namespace RevisionLauncher
         {
             _appDir = AppDomain.CurrentDomain.BaseDirectory;
 
+            Icon appIcon = null;
+            try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
             Text = "Revision — Private Study Server";
+            if (appIcon != null) Icon = appIcon;
             Size = new Size(440, 260);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -107,7 +111,7 @@ namespace RevisionLauncher
 
             _trayIcon = new NotifyIcon
             {
-                Icon = SystemIcons.Application,
+                Icon = appIcon ?? SystemIcons.Application,
                 Text = "Revision (Port 3000)",
                 Visible = true
             };
@@ -245,7 +249,7 @@ namespace RevisionLauncher
             {
                 if (File.Exists(browser))
                 {
-                    Process.Start(browser, "--app=" + url);
+                    Process.Start(browser, "--app=" + url + " --start-fullscreen --window-position=0,0");
                     return;
                 }
             }
