@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { LearnerSet } from "@/types/revision";
 import { deleteLearnerSet, loadLearnerSets } from "@/lib/storage";
 import { getSetProgress, MASTERY_LABELS } from "@/lib/mastery";
+import { AccountSyncButton } from "@/components/AccountSyncModal";
 import {
   BookOpen,
   Plus,
@@ -22,13 +23,22 @@ export default function HomePage() {
   const [sets, setSets] = useState<LearnerSet[]>([]);
   const [mounted, setMounted] = useState(false);
 
+  const refreshSets = useCallback(() => {
+    setSets(loadLearnerSets());
+  }, []);
+
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       setSets(loadLearnerSets());
       setMounted(true);
     });
-    return () => cancelAnimationFrame(frame);
-  }, []);
+
+    window.addEventListener("revision:sets-updated", refreshSets);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("revision:sets-updated", refreshSets);
+    };
+  }, [refreshSets]);
 
   const globalStats = useMemo(() => {
     let totalSubs = 0;
@@ -54,33 +64,37 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/20">
-              <BookOpen className="h-5 w-5" />
+      <header className="sticky top-0 z-20 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-500/20 sm:h-10 sm:w-10">
+              <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-zinc-100">
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold tracking-tight text-zinc-100 sm:text-lg">
                 Revision
               </h1>
-              <p className="text-xs text-zinc-400">
+              <p className="hidden truncate text-xs text-zinc-400 sm:block">
                 Written mastery • Terminology • Exam scenarios
               </p>
             </div>
           </div>
 
-          <Link
-            href="/new"
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500"
-          >
-            <Plus className="h-4 w-4" />
-            New Learner Set
-          </Link>
+          <div className="flex shrink-0 items-center gap-2">
+            <AccountSyncButton onSynced={refreshSets} />
+            <Link
+              href="/new"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 sm:px-4 sm:py-2.5 sm:text-sm"
+            >
+              <Plus className="h-4 w-4" />
+              <span className="sm:hidden">New Set</span>
+              <span className="hidden sm:inline">New Learner Set</span>
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-10">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         {!mounted ? (
           <div className="grid gap-5 md:grid-cols-2">
             {[1, 2].map((n) => (
@@ -91,80 +105,81 @@ export default function HomePage() {
             ))}
           </div>
         ) : sets.length === 0 ? (
-          <div className="rounded-3xl border border-dashed border-zinc-800 bg-zinc-900/60 p-12 text-center shadow-2xl">
+          <div className="rounded-3xl border border-dashed border-zinc-800 bg-zinc-900/60 p-7 text-center shadow-2xl sm:p-12">
             <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
               <Sparkles className="h-7 w-7" />
             </div>
-            <h2 className="text-2xl font-bold text-zinc-100">
+            <h2 className="text-xl font-bold text-zinc-100 sm:text-2xl">
               Create your first Learner Set
             </h2>
             <p className="mx-auto mt-2.5 max-w-xl text-sm leading-relaxed text-zinc-400">
               Input your qualification, subject, topics, and optional syllabus
-              notes. Gemini builds an editable sub-topic & terminology
-              checklist, runs a chunked deep initialisation quiz (~5 written
-              questions per sub-topic), and unlocks targeted revision, separate
-              terminology drills, and exam-style scenario papers.
+              notes—or tap{" "}
+              <strong className="text-zinc-200">Sync / Account</strong> above to
+              pull sets you created on another device.
             </p>
-            <Link
-              href="/new"
-              className="mt-7 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-500"
-            >
-              <Plus className="h-4 w-4" />
-              Create Learner Set
-            </Link>
+            <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
+              <Link
+                href="/new"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-500"
+              >
+                <Plus className="h-4 w-4" />
+                Create Learner Set
+              </Link>
+            </div>
           </div>
         ) : (
-          <div className="space-y-8">
+          <div className="space-y-6 sm:space-y-8">
             {/* Overview Stats Strip */}
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:p-4">
                 <p className="text-xs font-medium text-zinc-400">
                   Learner Sets
                 </p>
-                <p className="mt-1 text-2xl font-bold text-zinc-100">
+                <p className="mt-1 text-xl font-bold text-zinc-100 sm:text-2xl">
                   {sets.length}
                 </p>
               </div>
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:p-4">
                 <p className="text-xs font-medium text-zinc-400">
                   Sub-Topics Mastered
                 </p>
-                <p className="mt-1 text-2xl font-bold text-emerald-400">
+                <p className="mt-1 text-xl font-bold text-emerald-400 sm:text-2xl">
                   {globalStats.masteredSubs}
-                  <span className="text-sm font-normal text-zinc-500">
+                  <span className="text-xs font-normal text-zinc-500 sm:text-sm">
                     {" "}
                     / {globalStats.totalSubs}
                   </span>
                 </p>
               </div>
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:p-4">
                 <p className="text-xs font-medium text-zinc-400">
                   Active Weak Areas
                 </p>
-                <p className="mt-1 text-2xl font-bold text-rose-400">
+                <p className="mt-1 text-xl font-bold text-rose-400 sm:text-2xl">
                   {globalStats.weakSubs}
                 </p>
               </div>
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:p-4">
                 <p className="text-xs font-medium text-zinc-400">
                   Exam Papers Sat
                 </p>
-                <p className="mt-1 text-2xl font-bold text-indigo-400">
+                <p className="mt-1 text-xl font-bold text-indigo-400 sm:text-2xl">
                   {globalStats.totalExams}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-zinc-100">
+              <h2 className="text-base font-bold text-zinc-100 sm:text-lg">
                 Your Courses ({sets.length})
               </h2>
               <p className="text-xs text-zinc-500">
-                Auto-saved locally in your browser
+                Desktop &amp; mobile ready
               </p>
             </div>
 
-            <div className="grid gap-6 md:grid-cols-2">
+            <div className="grid gap-5 md:grid-cols-2">
               {sets.map((set) => {
                 const progress = getSetProgress(set);
                 const allSubs = set.topics.flatMap((t) => t.subTopics);
@@ -172,10 +187,10 @@ export default function HomePage() {
                 return (
                   <div
                     key={set.id}
-                    className="group flex flex-col justify-between rounded-3xl border border-zinc-800 bg-zinc-900/80 p-6 shadow-xl ring-1 ring-white/[0.03] transition hover:border-indigo-500/40"
+                    className="group flex flex-col justify-between rounded-3xl border border-zinc-800 bg-zinc-900/80 p-5 shadow-xl ring-1 ring-white/[0.03] transition hover:border-indigo-500/40 sm:p-6"
                   >
                     <div>
-                      <div className="mb-3 flex items-start justify-between gap-3">
+                      <div className="mb-3 flex items-start justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded-full border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-semibold text-indigo-300">
                             {set.level}
@@ -193,7 +208,7 @@ export default function HomePage() {
                         <button
                           type="button"
                           onClick={() => handleDelete(set.id, set.title)}
-                          className="rounded-xl p-1.5 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-400"
+                          className="rounded-xl p-2 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-400"
                           title="Delete learner set"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -201,7 +216,7 @@ export default function HomePage() {
                       </div>
 
                       <Link href={`/sets/${set.id}`} className="block">
-                        <h3 className="text-xl font-bold text-zinc-100 transition group-hover:text-indigo-300">
+                        <h3 className="text-lg font-bold text-zinc-100 transition group-hover:text-indigo-300 sm:text-xl">
                           {set.title}
                         </h3>
                       </Link>
@@ -223,7 +238,7 @@ export default function HomePage() {
                               title={`${sub.title}: ${
                                 MASTERY_LABELS[sub.mastery].label
                               }`}
-                              className={`h-2.5 w-5 rounded-full transition ${
+                              className={`h-2.5 w-4 rounded-full transition sm:w-5 ${
                                 MASTERY_LABELS[sub.mastery].dotClass
                               }`}
                             />
@@ -231,7 +246,7 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      <div className="mt-5 flex flex-wrap gap-3 text-xs text-zinc-400">
+                      <div className="mt-4 flex flex-wrap gap-3 text-xs text-zinc-400">
                         <span className="inline-flex items-center gap-1 text-emerald-300">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           {progress.mastered}/{progress.total} mastered
@@ -250,23 +265,23 @@ export default function HomePage() {
                     </div>
 
                     {/* Quick Jump Action Pills */}
-                    <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-4">
-                      <div className="flex flex-wrap gap-1.5">
+                    <div className="mt-5 flex flex-col gap-3 border-t border-zinc-800/80 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
                         <Link
                           href={`/sets/${set.id}?tab=terminology`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-violet-500/40 hover:text-violet-300"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-300 hover:border-violet-500/40 hover:text-violet-300 sm:py-1.5"
                         >
                           <BookA className="h-3.5 w-3.5" /> Terms
                         </Link>
                         <Link
                           href={`/sets/${set.id}?tab=revision`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-300"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-indigo-300 sm:py-1.5"
                         >
                           <Target className="h-3.5 w-3.5" /> Revise
                         </Link>
                         <Link
                           href={`/sets/${set.id}?tab=exam`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300 sm:py-1.5"
                         >
                           <FileText className="h-3.5 w-3.5" /> Exam
                         </Link>
@@ -274,9 +289,9 @@ export default function HomePage() {
 
                       <Link
                         href={`/sets/${set.id}`}
-                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-400 hover:text-indigo-300"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600/15 px-4 py-2 text-sm font-semibold text-indigo-300 hover:bg-indigo-600/25 sm:bg-transparent sm:p-0 sm:text-indigo-400 sm:hover:bg-transparent sm:hover:text-indigo-300"
                       >
-                        Open
+                        Open Course
                         <ArrowRight className="h-4 w-4" />
                       </Link>
                     </div>

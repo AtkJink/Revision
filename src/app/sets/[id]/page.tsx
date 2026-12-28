@@ -39,6 +39,8 @@ import {
   BackgroundMarkingTray,
   QueuedGradingJob,
 } from "@/components/BackgroundMarkingTray";
+import { AccountSyncButton } from "@/components/AccountSyncModal";
+import { HistoryAnalyticsView } from "@/components/HistoryAnalyticsView";
 import {
   ArrowLeft,
   BookA,
@@ -160,7 +162,19 @@ function LearnerSetContent() {
       }
       setMounted(true);
     });
-    return () => cancelAnimationFrame(frame);
+
+    function handleCloudRefresh() {
+      if (params?.id) {
+        const refreshed = getLearnerSetById(params.id);
+        if (refreshed) setSet(refreshed);
+      }
+    }
+
+    window.addEventListener("revision:sets-updated", handleCloudRefresh);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("revision:sets-updated", handleCloudRefresh);
+    };
   }, [params?.id, searchParams]);
 
   const updateSetFunctional = useCallback(
@@ -789,24 +803,24 @@ function LearnerSetContent() {
     <div className="min-h-screen">
       {/* Workspace Header */}
       <header className="border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl px-6 pt-5 pb-3">
+        <div className="mx-auto max-w-6xl px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <Link
               href="/"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              All Learner Sets
+              All Sets
             </Link>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs sm:gap-2">
               {!readiness.isFullyLoaded && !showProvisioner && (
                 <button
                   type="button"
                   onClick={() => setShowProvisioner(true)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 font-semibold text-indigo-300 hover:bg-indigo-500/25"
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 font-semibold text-indigo-300 hover:bg-indigo-500/25"
                 >
                   <Sparkles className="h-3 w-3" />
-                  Load All Material
+                  Load All
                 </button>
               )}
               <span className="rounded-full border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-0.5 font-semibold text-indigo-300">
@@ -816,22 +830,30 @@ function LearnerSetContent() {
                 {set.subject}
               </span>
               {set.examBoard && (
-                <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-zinc-400">
+                <span className="hidden sm:inline-block rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-zinc-400">
                   {set.examBoard}
                 </span>
               )}
+              <AccountSyncButton
+                onSynced={() => {
+                  if (params?.id) {
+                    const refreshed = getLearnerSetById(params.id);
+                    if (refreshed) setSet(refreshed);
+                  }
+                }}
+              />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
+              <h1 className="text-xl font-bold tracking-tight text-zinc-100 sm:text-3xl">
                 {set.title}
               </h1>
               <p className="mt-1 text-xs text-zinc-400">
                 {progress.mastered}/{progress.total} sub-topics mastered •{" "}
-                {progress.struggling} weak areas • {progress.masteredTerms}/
-                {progress.totalTerms} terms mastered
+                {progress.struggling} weak • {progress.masteredTerms}/
+                {progress.totalTerms} terms
               </p>
             </div>
 
@@ -844,7 +866,7 @@ function LearnerSetContent() {
                   <span
                     key={s.id}
                     title={`${s.title}: ${MASTERY_LABELS[s.mastery].label}`}
-                    className={`h-2 w-4 rounded-full ${
+                    className={`h-2 w-3.5 sm:w-4 rounded-full ${
                       MASTERY_LABELS[s.mastery].dotClass
                     }`}
                   />
@@ -853,8 +875,8 @@ function LearnerSetContent() {
             </div>
           </div>
 
-          {/* Navigation Bar */}
-          <nav className="mt-6 flex gap-1.5 overflow-x-auto pb-1">
+          {/* Desktop Navigation Bar */}
+          <nav className="mt-5 hidden gap-1.5 overflow-x-auto pb-1 md:flex">
             {[
               { id: "checklist", label: "Checklist", icon: ClipboardList },
               {
@@ -886,7 +908,7 @@ function LearnerSetContent() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id as Tab)}
-                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                     active
                       ? "bg-indigo-600 text-white shadow-lg shadow-indigo-500/20"
                       : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
@@ -901,7 +923,41 @@ function LearnerSetContent() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-8 space-y-6">
+      {/* Mobile Fixed Bottom Navigation Bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800/90 bg-zinc-950/95 px-1.5 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] backdrop-blur-lg md:hidden">
+        <div className="grid grid-cols-6 gap-1">
+          {[
+            { id: "checklist", label: "Checklist", icon: ClipboardList },
+            { id: "diagnostic", label: "Quiz", icon: Sparkles },
+            { id: "terminology", label: "Terms", icon: BookA },
+            { id: "revision", label: "Revise", icon: Target },
+            { id: "exam", label: "Exam", icon: FileText },
+            { id: "history", label: "History", icon: History },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id as Tab)}
+                className={`flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+                  active
+                    ? "bg-indigo-600/20 text-indigo-300"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 ${active ? "text-indigo-400" : ""}`}
+                />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <main className="mx-auto max-w-6xl px-4 py-6 pb-24 sm:px-6 sm:py-8 md:pb-12 space-y-6">
         {/* Full-Course Sequential Provisioner ("Load All" button / panel) */}
         {showProvisioner && (
           <CourseProvisioner
@@ -1050,14 +1106,14 @@ function LearnerSetContent() {
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center shrink-0">
                           <button
                             type="button"
                             onClick={() => {
                               setTermFilterSubTopicId(sub.id);
                               setActiveTab("terminology");
                             }}
-                            className="inline-flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-violet-300 hover:border-violet-500/40"
+                            className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 sm:py-1.5 text-xs font-medium text-violet-300 hover:border-violet-500/40"
                           >
                             <BookA className="h-3.5 w-3.5" />
                             Terms (
@@ -1067,7 +1123,7 @@ function LearnerSetContent() {
                           <button
                             type="button"
                             onClick={() => toggleFlagWeak(topic.id, sub.id)}
-                            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                            className={`inline-flex items-center justify-center gap-1 rounded-xl border px-3 py-2 sm:py-1.5 text-xs font-medium transition ${
                               sub.userFlaggedWeak
                                 ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
                                 : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
@@ -1082,7 +1138,7 @@ function LearnerSetContent() {
                             onClick={() =>
                               toggleManualMastered(topic.id, sub.id)
                             }
-                            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                            className={`inline-flex items-center justify-center gap-1 rounded-xl border px-3 py-2 sm:py-1.5 text-xs font-medium transition ${
                               sub.mastery === "mastered"
                                 ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                                 : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
@@ -1103,7 +1159,7 @@ function LearnerSetContent() {
                                 topicTitle: topic.title,
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                            className="inline-flex items-center justify-center gap-1 rounded-xl bg-indigo-600 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
                           >
                             Practice
                           </button>
@@ -1497,54 +1553,18 @@ function LearnerSetContent() {
           <ExamPracticeView set={set} onUpdateSet={updateSetFunctional} />
         )}
 
-        {/* TAB 6: HISTORY */}
+        {/* TAB 6: HISTORY & VISUAL ANALYTICS */}
         {activeTab === "history" && (
-          <div className="space-y-4">
-            {set.attempts.length === 0 ? (
-              <div className="rounded-3xl border border-zinc-800 bg-zinc-900/70 p-12 text-center text-sm text-zinc-500">
-                No graded attempts yet. Complete diagnostic questions,
-                terminology drills, revision, or exam papers to track your full
-                history here.
-              </div>
-            ) : (
-              set.attempts.map((attempt) => (
-                <div
-                  key={attempt.id}
-                  className="rounded-3xl border border-zinc-800 bg-zinc-900/75 p-6 shadow-md"
-                >
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="rounded-full border border-zinc-700 bg-zinc-800 px-2.5 py-0.5 font-medium capitalize text-zinc-300">
-                        {attempt.mode}
-                      </span>
-                      <span className="font-semibold text-indigo-300">
-                        {attempt.subTopicTitle}
-                      </span>
-                    </div>
-                    <span className="font-mono text-sm font-bold text-zinc-100">
-                      {attempt.awardedMarks} / {attempt.maxMarks} marks (
-                      {attempt.percentage}%)
-                    </span>
-                  </div>
-                  <p className="mb-3 text-sm font-semibold text-zinc-100">
-                    {attempt.prompt}
-                  </p>
-                  <div className="rounded-2xl border border-zinc-800/80 bg-zinc-950/60 p-3.5 text-xs text-zinc-300 whitespace-pre-wrap">
-                    <span className="font-semibold text-zinc-400">
-                      Your answer:{" "}
-                    </span>
-                    {attempt.userAnswer}
-                  </div>
-                  <p className="mt-3 text-xs leading-relaxed text-zinc-400">
-                    <span className="font-semibold text-indigo-300">
-                      Feedback:{" "}
-                    </span>
-                    {attempt.feedback}
-                  </p>
-                </div>
-              ))
-            )}
-          </div>
+          <HistoryAnalyticsView
+            set={set}
+            onPracticeSubTopic={(subId) => {
+              const target = allSubTopics.find((s) => s.id === subId);
+              if (target) {
+                setActiveTab("revision");
+                startAdaptiveRevision(target);
+              }
+            }}
+          />
         )}
       </main>
     </div>

@@ -281,8 +281,8 @@ export default function NewLearnerSetPage() {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
+      <header className="sticky top-0 z-20 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3.5 sm:px-6 sm:py-4">
           <Link
             href="/"
             className="inline-flex items-center gap-2 text-sm font-medium text-zinc-400 hover:text-zinc-100"
@@ -296,7 +296,7 @@ export default function NewLearnerSetPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-6 py-10">
+      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-10">
         {generating ? (
           <AiActivityVisualizer
             title={`Mapping ${level} ${subject} Curriculum`}
@@ -316,10 +316,10 @@ export default function NewLearnerSetPage() {
         ) : !draftTopics ? (
           <form
             onSubmit={handleGenerate}
-            className="space-y-6 rounded-3xl border border-zinc-800 bg-zinc-900/80 p-8 shadow-2xl ring-1 ring-white/[0.03]"
+            className="space-y-5 rounded-3xl border border-zinc-800 bg-zinc-900/80 p-5 shadow-2xl ring-1 ring-white/[0.03] sm:space-y-6 sm:p-8"
           >
             <div>
-              <h1 className="text-2xl font-bold text-zinc-100">
+              <h1 className="text-xl font-bold text-zinc-100 sm:text-2xl">
                 Build your revision checklist
               </h1>
               <p className="mt-1 text-sm text-zinc-400">
@@ -340,7 +340,7 @@ export default function NewLearnerSetPage() {
                   value={level}
                   onChange={(e) => setLevel(e.target.value)}
                   placeholder="e.g. A-Level, GCSE, AP, Year 2"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 sm:text-sm"
                 />
               </div>
 
@@ -354,7 +354,7 @@ export default function NewLearnerSetPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. Biology, Computer Science"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 sm:text-sm"
                 />
               </div>
 
@@ -367,7 +367,7 @@ export default function NewLearnerSetPage() {
                   value={examBoard}
                   onChange={(e) => setExamBoard(e.target.value)}
                   placeholder="e.g. AQA, Edexcel, OCR, IB"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 sm:text-sm"
                 />
               </div>
             </div>
@@ -382,7 +382,7 @@ export default function NewLearnerSetPage() {
                 value={topicsInput}
                 onChange={(e) => setTopicsInput(e.target.value)}
                 placeholder="e.g. Photosynthesis, Cellular Respiration, Genetics and Inheritance, Natural Selection"
-                className="w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-base text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 sm:text-sm"
               />
             </div>
 
@@ -395,7 +395,7 @@ export default function NewLearnerSetPage() {
                 value={sourceNotes}
                 onChange={(e) => setSourceNotes(e.target.value)}
                 placeholder="Paste your official syllabus bullet points or class notes here to anchor sub-topics, terminology, and questions strictly to your course."
-                className="w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-base text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 sm:text-sm"
               />
             </div>
 
@@ -408,7 +408,7 @@ export default function NewLearnerSetPage() {
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-500"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-500 sm:w-auto"
               >
                 <Sparkles className="h-4 w-4" />
                 Generate Checklist

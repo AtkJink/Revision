@@ -54,6 +54,7 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
   const [completedSession, setCompletedSession] =
     useState<ExamSessionAttempt | null>(null);
   const [usingPreloadedId, setUsingPreloadedId] = useState<string | null>(null);
+  const [mobileScenarioOpen, setMobileScenarioOpen] = useState(true);
 
   useEffect(() => {
     if (scenarios.length === 0 || completedSession || grading) return;
@@ -527,29 +528,29 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
     return (
       <div className="space-y-5">
         {/* Top Exam Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/90 px-5 py-3.5">
+        <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
           <div className="flex flex-wrap items-center gap-2">
             {scenarios.map((sc, idx) => (
               <button
                 key={sc.id}
                 type="button"
                 onClick={() => setActiveScenarioIdx(idx)}
-                className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                className={`rounded-xl px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition ${
                   idx === activeScenarioIdx
                     ? "bg-indigo-600 text-white"
                     : "border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
                 }`}
               >
-                Question {sc.questionNumber} ({sc.totalMarks}m)
+                Q{sc.questionNumber} ({sc.totalMarks}m)
               </button>
             ))}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
             {showTimer && (
               <span className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-300">
                 <Clock className="h-3.5 w-3.5 text-indigo-400" />
-                {formatTime(elapsedSeconds)} / ~{recommendedMinutes}m guide
+                {formatTime(elapsedSeconds)} / ~{recommendedMinutes}m
               </span>
             )}
             <span className="hidden sm:inline-flex items-center gap-1 text-xs text-zinc-400">
@@ -561,8 +562,37 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-emerald-500/20 hover:bg-emerald-500"
             >
               <Send className="h-3.5 w-3.5" />
-              Submit Exam for Marking
+              Submit Exam
             </button>
+          </div>
+        </div>
+
+        {/* Mobile Quick-Toggle Stimulus Drawer */}
+        <div className="sticky top-2 z-10 lg:hidden">
+          <div className="rounded-2xl border border-indigo-500/30 bg-zinc-900/95 p-3 shadow-xl backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setMobileScenarioOpen((prev) => !prev)}
+              className="flex w-full items-center justify-between text-left text-xs font-semibold text-indigo-200"
+            >
+              <span className="truncate pr-2">
+                Q{currentScenario.questionNumber} Scenario:{" "}
+                {currentScenario.title}
+              </span>
+              <span className="shrink-0 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1 text-[11px]">
+                {mobileScenarioOpen ? "Hide Stimulus" : "View Stimulus"}
+              </span>
+            </button>
+            {mobileScenarioOpen && (
+              <div className="mt-3 max-h-60 overflow-y-auto border-t border-zinc-800 pt-3 text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
+                {currentScenario.scenario}
+                {currentScenario.dataOrContext && (
+                  <pre className="mt-2.5 overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-indigo-100">
+                    {currentScenario.dataOrContext}
+                  </pre>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -572,9 +602,9 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
           </div>
         )}
 
-        {/* Split Exam Layout: Sticky Overarching Scenario + Linked Multi-part Questions */}
+        {/* Split Exam Layout: Sticky Overarching Scenario (Desktop) + Linked Multi-part Questions */}
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-5">
+          <div className="hidden lg:block lg:col-span-5">
             <div className="sticky top-6 rounded-3xl border border-zinc-800 bg-zinc-900/85 p-6 shadow-xl">
               <div className="mb-3 flex items-center justify-between">
                 <span className="font-mono text-xs font-bold uppercase tracking-wider text-indigo-400">
@@ -643,7 +673,7 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
                     }))
                   }
                   placeholder={`Write your ${part.maxMarks}-mark exam answer for ${part.label}...`}
-                  className="w-full rounded-2xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-2xl border border-zinc-800 bg-zinc-950/80 p-3.5 sm:p-4 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
             ))}
@@ -753,7 +783,7 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
             <select
               value={focusMode}
               onChange={(e) => setFocusMode(e.target.value)}
-              className="mt-2.5 w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="mt-2.5 w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-base sm:text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
             >
               <option value="weak">
                 Target Weak & Flagged Areas (Recommended)

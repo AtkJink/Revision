@@ -118,7 +118,7 @@ export function WrittenQuestionCard({
   }
 
   return (
-    <div className="rounded-3xl border border-zinc-800 bg-zinc-900/80 p-6 sm:p-8 shadow-xl ring-1 ring-white/[0.03]">
+    <div className="rounded-3xl border border-zinc-800 bg-zinc-900/80 p-4 sm:p-8 shadow-xl ring-1 ring-white/[0.03]">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-400">
           <span className="rounded-full border border-zinc-700 bg-zinc-800 px-3 py-1 font-mono text-zinc-200">
@@ -177,7 +177,7 @@ export function WrittenQuestionCard({
                 }
               }}
               placeholder={`Write a complete ${question.maxMarks}-mark response using accurate terminology...`}
-              className="w-full rounded-2xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60"
+              className="w-full rounded-2xl border border-zinc-800 bg-zinc-950/80 p-3.5 sm:p-4 text-base sm:text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60"
               disabled={submitting}
             />
           </div>
@@ -199,18 +199,18 @@ export function WrittenQuestionCard({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-zinc-500">
               {onQueueBackgroundGrade
-                ? "Tip: Submit & Next marks in the background (Ctrl+Enter) so you never wait."
+                ? "Tip: Submit & Next marks in the background so you never wait."
                 : "Mark scheme & feedback unlock after submission."}
             </p>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-2.5">
               <button
                 type="submit"
                 disabled={!answer.trim() || submitting}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:py-2.5 ${
                   onQueueBackgroundGrade
                     ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
                     : "bg-indigo-600 text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500 text-sm px-5"
@@ -229,7 +229,7 @@ export function WrittenQuestionCard({
                   type="button"
                   disabled={!answer.trim() || submitting}
                   onClick={handleBackgroundSubmitAndAdvance}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:py-2.5"
                 >
                   <FastForward className="h-4 w-4" />
                   {isLast
