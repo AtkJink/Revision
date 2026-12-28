@@ -6,7 +6,10 @@ import Link from "next/link";
 import { LearnerSet, Topic } from "@/types/revision";
 import { upsertLearnerSet } from "@/lib/storage";
 import { safePostJson } from "@/lib/api-client";
-import { AiActivityVisualizer } from "@/components/AiActivityVisualizer";
+import {
+  ActivityMatrixItem,
+  AiActivityVisualizer,
+} from "@/components/AiActivityVisualizer";
 import {
   ArrowLeft,
   Sparkles,
@@ -17,16 +20,19 @@ import {
   BookA,
 } from "lucide-react";
 
-interface GeneratedChecklistResponse {
+interface OutlineResponse {
   title: string;
   topics: Array<{
     title: string;
-    description?: string;
-    subTopics?: Array<{
-      title: string;
-      description: string;
-      keyTerms?: string[];
-    }>;
+    description: string;
+  }>;
+}
+
+interface TopicDetailResponse {
+  subTopics: Array<{
+    title: string;
+    description: string;
+    keyTerms?: string[];
   }>;
 }
 
@@ -40,6 +46,8 @@ export default function NewLearnerSetPage() {
   const [sourceNotes, setSourceNotes] = useState("");
 
   const [generating, setGenerating] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | undefined>(undefined);
+  const [matrixItems, setMatrixItems] = useState<ActivityMatrixItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const [draftTitle, setDraftTitle] = useState("");
@@ -51,41 +59,113 @@ export default function NewLearnerSetPage() {
 
     setGenerating(true);
     setError(null);
+    setMatrixItems([]);
+    setStatusNote("Extracting top-level course outline...");
 
     try {
-      const data = await safePostJson<GeneratedChecklistResponse>(
+      // Phase 1: Fast top-level topic outline (~2s)
+      const outline = await safePostJson<OutlineResponse>(
         "/api/generate-checklist",
         {
+          mode: "outline",
           level,
           subject,
           examBoard,
           topicsInput,
           sourceNotes,
+        },
+        {
+          maxRetries: 2,
+          onRetry: (attempt) =>
+            setStatusNote(
+              `Auto-resuming outline extraction (retry ${attempt}/2)...`
+            ),
         }
       );
 
-      const mappedTopics: Topic[] = (data.topics || []).map((t) => ({
-        id: crypto.randomUUID(),
-        title: t.title,
-        description: t.description || "",
-        subTopics: (t.subTopics || []).map((st) => ({
+      const mainTopics = outline.topics || [];
+      if (mainTopics.length === 0) {
+        throw new Error("No topics were returned. Try adding more detail.");
+      }
+
+      const tiles: ActivityMatrixItem[] = mainTopics.map((t, idx) => ({
+        id: `topic-${idx}`,
+        label: t.title,
+        status: "pending",
+      }));
+      setMatrixItems(tiles);
+
+      const allTitles = mainTopics.map((t) => t.title);
+      const builtTopics: Topic[] = [];
+
+      // Phase 2: Expand each main topic into sub-topics & terminology (~2-3s per topic)
+      for (let i = 0; i < mainTopics.length; i++) {
+        const current = mainTopics[i];
+        const tileId = `topic-${i}`;
+        setStatusNote(
+          `Mapping sub-topics & terminology for "${current.title}" (${
+            i + 1
+          }/${mainTopics.length})...`
+        );
+
+        setMatrixItems((prev) =>
+          prev.map((m) => (m.id === tileId ? { ...m, status: "active" } : m))
+        );
+
+        const detail = await safePostJson<TopicDetailResponse>(
+          "/api/generate-checklist",
+          {
+            mode: "topic-detail",
+            level,
+            subject,
+            examBoard,
+            sourceNotes,
+            topic: current,
+            allTopicTitles: allTitles,
+          },
+          {
+            maxRetries: 2,
+            onRetry: (attempt) =>
+              setStatusNote(
+                `Auto-resuming "${current.title}" (retry ${attempt}/2)...`
+              ),
+          }
+        );
+
+        const subTopics = (detail.subTopics || []).map((st) => ({
           id: crypto.randomUUID(),
           title: st.title,
           description: st.description,
-          mastery: "untested",
+          mastery: "untested" as const,
           userFlaggedWeak: false,
           scoreHistory: [],
           keyTerms: st.keyTerms || [],
           terms: [],
-        })),
-      }));
+        }));
 
-      setDraftTitle(data.title || `${level.trim()} ${subject.trim()}`);
-      setDraftTopics(mappedTopics);
+        builtTopics.push({
+          id: crypto.randomUUID(),
+          title: current.title,
+          description: current.description || "",
+          subTopics,
+        });
+
+        setMatrixItems((prev) =>
+          prev.map((m) =>
+            m.id === tileId
+              ? { ...m, status: "done", meta: `${subTopics.length} subs` }
+              : m
+          )
+        );
+      }
+
+      setDraftTitle(outline.title || `${level.trim()} ${subject.trim()}`);
+      setDraftTopics(builtTopics);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
       setGenerating(false);
+      setStatusNote(undefined);
     }
   }
 
@@ -217,15 +297,18 @@ export default function NewLearnerSetPage() {
         {generating ? (
           <AiActivityVisualizer
             title={`Mapping ${level} ${subject} Curriculum`}
-            subtitle="Structuring main topics, testable sub-topics, and core technical vocabulary."
+            subtitle={
+              statusNote ||
+              "Building your course topic-by-topic with automatic retry resilience."
+            }
             stages={[
-              "Parsing qualification level & exam-board scope...",
+              "Extracting main syllabus topic outline...",
               sourceNotes.trim()
-                ? "Anchoring structure against your pasted syllabus notes..."
-                : "Validating topic boundaries to prevent off-syllabus drift...",
-              "Breaking down main topics into distinct testable sub-topics...",
-              "Extracting essential technical terminology per sub-topic...",
+                ? "Anchoring sub-topics to your pasted syllabus material..."
+                : "Validating topic boundaries for your qualification...",
+              "Expanding each main topic into testable sub-topics & terminology...",
             ]}
+            matrixItems={matrixItems}
           />
         ) : !draftTopics ? (
           <form
@@ -237,9 +320,9 @@ export default function NewLearnerSetPage() {
                 Build your revision checklist
               </h1>
               <p className="mt-1 text-sm text-zinc-400">
-                Provide your study details below. Gemini will structure a complete
-                sub-topic & terminology blueprint that you can edit before
-                generating your quiz.
+                Provide your study details below. Gemini builds your course
+                topic-by-topic in fast chunks so even full-year syllabuses
+                never time out.
               </p>
             </div>
 
@@ -308,7 +391,7 @@ export default function NewLearnerSetPage() {
                 rows={5}
                 value={sourceNotes}
                 onChange={(e) => setSourceNotes(e.target.value)}
-                placeholder="Paste your official syllabus bullet points or class notes here to anchor questions, terminology, and exam scenarios strictly to your course."
+                placeholder="Paste your official syllabus bullet points or class notes here to anchor sub-topics, terminology, and questions strictly to your course."
                 className="w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>

@@ -12,6 +12,7 @@ interface GradedExamResponse {
     feedback: string;
     strengths: string[];
     gaps: string[];
+    modelAnswer: string;
   }>;
 }
 
@@ -39,8 +40,19 @@ const GRADE_EXAM_SCHEMA = {
             type: "array",
             items: { type: "string" },
           },
+          modelAnswer: {
+            type: "string",
+            description: "Concise full-marks model answer referencing the scenario.",
+          },
         },
-        required: ["partId", "awardedMarks", "feedback", "strengths", "gaps"],
+        required: [
+          "partId",
+          "awardedMarks",
+          "feedback",
+          "strengths",
+          "gaps",
+          "modelAnswer",
+        ],
       },
     },
   },
@@ -73,7 +85,6 @@ Part ${part.label} (partId: "${part.id}", Max Marks: ${part.maxMarks}, Sub-topic
 Prompt: ${part.prompt}
 Mark Scheme:
 ${part.expectedKeyPoints.map((kp, i) => `  ${i + 1}. ${kp}`).join("\n")}
-Model Answer: ${part.modelAnswer}
 Student Response:
 """
 ${studentAns || "[No answer written]"}
@@ -93,14 +104,15 @@ Parts & Student Responses:
 ${partsBlock}
 
 Marking Instructions:
-1. Mark each part strictly against its mark scheme AND whether the student properly linked their answer to the overarching scenario/data where required by the question.
-2. Award 0 marks for blank responses.
+1. Mark each part strictly against its mark scheme AND whether the student linked their answer to the overarching scenario/data.
+2. Award 0 marks for blank responses, but still provide a concise full-marks \`modelAnswer\` for every part.
 3. Require accurate technical terminology for ${level || ""} ${subject || ""}.
 4. Return a grade entry for every part using its exact \`partId\`.`;
 
     const result = await generateStructuredJson<GradedExamResponse>(
       prompt,
-      GRADE_EXAM_SCHEMA
+      GRADE_EXAM_SCHEMA,
+      "low"
     );
 
     const gradeMap = new Map(
@@ -128,7 +140,10 @@ Marking Instructions:
         feedback: g?.feedback || (userAnswer ? "Marked." : "No answer submitted."),
         strengths: userAnswer ? g?.strengths || [] : [],
         gaps: userAnswer ? g?.gaps || [] : part.expectedKeyPoints,
-        modelAnswer: part.modelAnswer,
+        modelAnswer:
+          part.modelAnswer ||
+          g?.modelAnswer ||
+          part.expectedKeyPoints.join(" "),
       };
     });
 

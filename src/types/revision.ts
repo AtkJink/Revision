@@ -46,7 +46,7 @@ export interface Question {
   maxMarks: number;
   difficulty: "foundation" | "intermediate" | "extended";
   expectedKeyPoints: string[];
-  modelAnswer: string;
+  modelAnswer?: string;
 }
 
 export interface QuestionAttempt {
@@ -75,7 +75,7 @@ export interface ExamPart {
   prompt: string;
   maxMarks: number;
   expectedKeyPoints: string[];
-  modelAnswer: string;
+  modelAnswer?: string;
 }
 
 export interface ExamScenarioQuestion {

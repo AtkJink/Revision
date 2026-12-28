@@ -32,6 +32,7 @@ interface WrittenQuestionCardProps {
   mode: "diagnostic" | "revision";
   onGraded: (attempt: QuestionAttempt) => void;
   onNext: () => void;
+  onGradingChange?: (isGrading: boolean) => void;
   isLast: boolean;
 }
 
@@ -45,6 +46,7 @@ export function WrittenQuestionCard({
   mode,
   onGraded,
   onNext,
+  onGradingChange,
   isLast,
 }: WrittenQuestionCardProps) {
   const [answer, setAnswer] = useState("");
@@ -57,6 +59,7 @@ export function WrittenQuestionCard({
     if (!answer.trim() || submitting) return;
 
     setSubmitting(true);
+    onGradingChange?.(true);
     setError(null);
 
     try {
@@ -87,7 +90,7 @@ export function WrittenQuestionCard({
         feedback: data.feedback,
         strengths: data.strengths || [],
         gaps: data.gaps || [],
-        modelAnswer: data.modelAnswer || question.modelAnswer,
+        modelAnswer: data.modelAnswer || question.modelAnswer || "",
         createdAt: new Date().toISOString(),
       };
 
@@ -97,6 +100,7 @@ export function WrittenQuestionCard({
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
       setSubmitting(false);
+      onGradingChange?.(false);
     }
   }
 

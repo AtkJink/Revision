@@ -3,20 +3,23 @@ import { generateStructuredJson } from "@/lib/gemini";
 
 export const maxDuration = 60;
 
-interface GeneratedChecklist {
+interface OutlineResponse {
   title: string;
   topics: Array<{
     title: string;
     description: string;
-    subTopics: Array<{
-      title: string;
-      description: string;
-      keyTerms: string[];
-    }>;
   }>;
 }
 
-const CHECKLIST_SCHEMA = {
+interface TopicDetailResponse {
+  subTopics: Array<{
+    title: string;
+    description: string;
+    keyTerms: string[];
+  }>;
+}
+
+const OUTLINE_SCHEMA = {
   type: "object",
   properties: {
     title: {
@@ -30,79 +33,154 @@ const CHECKLIST_SCHEMA = {
         type: "object",
         properties: {
           title: { type: "string" },
-          description: { type: "string" },
-          subTopics: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                title: { type: "string" },
-                description: {
-                  type: "string",
-                  description:
-                    "1-2 sentence scope of what the learner must understand and be able to explain.",
-                },
-                keyTerms: {
-                  type: "array",
-                  items: { type: "string" },
-                  description:
-                    "4 to 6 essential subject-specific technical terms belonging to this sub-topic.",
-                },
-              },
-              required: ["title", "description", "keyTerms"],
-            },
+          description: {
+            type: "string",
+            description: "1-sentence summary of this main topic.",
           },
         },
-        required: ["title", "description", "subTopics"],
+        required: ["title", "description"],
       },
     },
   },
   required: ["title", "topics"],
 };
 
+const TOPIC_DETAIL_SCHEMA = {
+  type: "object",
+  properties: {
+    subTopics: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          description: {
+            type: "string",
+            description:
+              "1-2 sentence scope of what the learner must understand and explain in written answers.",
+          },
+          keyTerms: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "4 to 6 essential subject-specific technical terms belonging to this sub-topic.",
+          },
+        },
+        required: ["title", "description", "keyTerms"],
+      },
+    },
+  },
+  required: ["subTopics"],
+};
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { level, subject, examBoard, topicsInput, sourceNotes } = body as {
+    const {
+      mode,
+      level,
+      subject,
+      examBoard,
+      topicsInput,
+      sourceNotes,
+      topic,
+      allTopicTitles,
+    } = body as {
+      mode?: "outline" | "topic-detail";
       level?: string;
       subject?: string;
       examBoard?: string;
       topicsInput?: string;
       sourceNotes?: string;
+      topic?: { title: string; description?: string };
+      allTopicTitles?: string[];
     };
 
-    if (!level?.trim() || !subject?.trim() || !topicsInput?.trim()) {
+    if (!level?.trim() || !subject?.trim()) {
       return NextResponse.json(
-        { error: "Level, subject, and topics are required." },
+        { error: "Level and subject are required." },
         { status: 400 }
       );
     }
 
-    const prompt = `You are an expert curriculum designer creating a structured revision checklist.
+    if (mode === "topic-detail") {
+      if (!topic?.title) {
+        return NextResponse.json(
+          { error: "Topic title is required for topic-detail mode." },
+          { status: 400 }
+        );
+      }
 
-Student Context:
-- Level / Qualification: ${level.trim()}
+      const prompt = `You are a curriculum designer breaking ONE main topic into specific testable sub-topics.
+
+Course Context:
+- Level: ${level.trim()}
 - Subject: ${subject.trim()}
-- Exam Board / Curriculum: ${examBoard?.trim() || "General / Not specified"}
-- Topics Requested: ${topicsInput.trim()}
+- Exam Board: ${examBoard?.trim() || "General"}
+- Main Topic to Expand: "${topic.title}" (${topic.description || ""})
+${
+  allTopicTitles?.length
+    ? `- Other main topics in course (do NOT duplicate their scope): ${allTopicTitles
+        .filter((t) => t !== topic.title)
+        .join(", ")}`
+    : ""
+}
 ${
   sourceNotes?.trim()
-    ? `\nProvided Syllabus / Source Material (PRIORITIZE THIS — stay faithful to these concepts and do not invent off-syllabus material):\n"""\n${sourceNotes.trim().slice(0, 12000)}\n"""`
+    ? `\nSyllabus / Notes Reference (prioritize concepts relevant to "${topic.title}"):\n"""\n${sourceNotes
+        .trim()
+        .slice(0, 6000)}\n"""`
     : ""
 }
 
 Instructions:
-1. Break down the requested topics into a comprehensive, accurate revision checklist of main topics and specific sub-topics appropriate for the exact level (${level.trim()}).
-2. Avoid hallucinating obscure or out-of-scope material. Keep sub-topics concrete, testable, and distinct (aim for 3 to 5 sub-topics per main topic).
-3. Each sub-topic description must clearly state what the student needs to know or explain in a written exam answer.
-4. For each sub-topic, list 4 to 6 essential technical terms (\`keyTerms\`) that examiners expect students to know and apply accurately.`;
+1. Break "${topic.title}" into 3 to 5 concrete, distinct, testable sub-topics appropriate for ${level.trim()} ${subject.trim()}.
+2. Stay strictly within syllabus boundaries — do not invent obscure off-syllabus items.
+3. For each sub-topic, list 4 to 6 essential technical terms (\`keyTerms\`).`;
 
-    const result = await generateStructuredJson<GeneratedChecklist>(
-      prompt,
-      CHECKLIST_SCHEMA
+      const detail = await generateStructuredJson<TopicDetailResponse>(
+        prompt,
+        TOPIC_DETAIL_SCHEMA,
+        "minimal"
+      );
+
+      return NextResponse.json(detail);
+    }
+
+    // Default / "outline" mode: fast extraction of main topics
+    if (!topicsInput?.trim()) {
+      return NextResponse.json(
+        { error: "Topics input is required." },
+        { status: 400 }
+      );
+    }
+
+    const outlinePrompt = `You are a curriculum designer creating the top-level topic outline for a revision course.
+
+Student Context:
+- Level: ${level.trim()}
+- Subject: ${subject.trim()}
+- Exam Board: ${examBoard?.trim() || "General"}
+- Requested Topics: ${topicsInput.trim()}
+${
+  sourceNotes?.trim()
+    ? `\nProvided Syllabus / Source Material (stay strictly faithful to this):\n"""\n${sourceNotes
+        .trim()
+        .slice(0, 8000)}\n"""`
+    : ""
+}
+
+Instructions:
+1. Organize the requested material into clear, non-overlapping main syllabus topics (typically 2 to 8 main topics depending on the breadth of input).
+2. Give each main topic a concise title and a 1-sentence description of its scope.`;
+
+    const outline = await generateStructuredJson<OutlineResponse>(
+      outlinePrompt,
+      OUTLINE_SCHEMA,
+      "minimal"
     );
 
-    return NextResponse.json(result);
+    return NextResponse.json(outline);
   } catch (error) {
     console.error("generate-checklist error:", error);
     const message =

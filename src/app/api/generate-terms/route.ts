@@ -44,11 +44,10 @@ const TERMS_SCHEMA = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { level, subject, examBoard, sourceNotes, subTopic } = body as {
+    const { level, subject, examBoard, subTopic } = body as {
       level?: string;
       subject?: string;
       examBoard?: string;
-      sourceNotes?: string;
       subTopic?: {
         id: string;
         title: string;
@@ -65,7 +64,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const prompt = `You are a ${level || ""} ${subject || ""} (${examBoard || "General"}) subject specialist compiling essential exam terminology.
+    const prompt = `Compile essential exam terminology for ${level || ""} ${subject || ""} (${examBoard || "General"}).
 
 Target Sub-topic:
 - Topic: ${subTopic.topicTitle}
@@ -76,20 +75,16 @@ ${
     ? `- Seed terms to include/expand: ${subTopic.keyTerms.join(", ")}`
     : ""
 }
-${
-  sourceNotes?.trim()
-    ? `\nReference Notes:\n"""\n${sourceNotes.trim().slice(0, 4000)}\n"""`
-    : ""
-}
 
 Instructions:
 1. Generate 5 to 7 essential technical terms for this specific sub-topic.
 2. Each \`definition\` must be concise, accurate, and phrased to earn full marks on a ${level || ""} mark scheme.
-3. Each \`examTip\` should highlight critical wording examiners look for or common traps students fall into.`;
+3. Each \`examTip\` should highlight critical wording examiners look for or common traps to avoid.`;
 
     const result = await generateStructuredJson<GeneratedTermsResponse>(
       prompt,
-      TERMS_SCHEMA
+      TERMS_SCHEMA,
+      "minimal"
     );
 
     const enriched = (result.terms || []).map((t) => ({

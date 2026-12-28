@@ -22,7 +22,6 @@ interface GeneratedExamScenario {
     prompt: string;
     maxMarks: number;
     expectedKeyPoints: string[];
-    modelAnswer: string;
   }>;
 }
 
@@ -40,12 +39,12 @@ const EXAM_SCENARIO_SCHEMA = {
     scenario: {
       type: "string",
       description:
-        "Realistic exam-paper stimulus/overarching scenario (2-3 paragraphs): e.g. experimental investigation, real-world case study, clinical/engineering context, or historical/analytical source.",
+        "Realistic exam-paper stimulus/overarching scenario (2 paragraphs): e.g. experimental investigation, case study, clinical/engineering context, or analytical source.",
     },
     dataOrContext: {
       type: "string",
       description:
-        "Optional supporting table, experimental observations, code/equation snippet, or structured figures in plain text for parts (a)-(c) to reference. Empty string if not applicable.",
+        "Optional supporting table, experimental observations, or figures in plain text for parts (a)-(c) to reference. Empty string if not applicable.",
     },
     parts: {
       type: "array",
@@ -73,11 +72,7 @@ const EXAM_SCENARIO_SCHEMA = {
           expectedKeyPoints: {
             type: "array",
             items: { type: "string" },
-            description: "Mark-scheme bullet points matching maxMarks.",
-          },
-          modelAnswer: {
-            type: "string",
-            description: "Full-marks model response referencing the scenario.",
+            description: "Concise mark-scheme bullet points matching maxMarks.",
           },
         },
         required: [
@@ -86,7 +81,6 @@ const EXAM_SCENARIO_SCHEMA = {
           "prompt",
           "maxMarks",
           "expectedKeyPoints",
-          "modelAnswer",
         ],
       },
     },
@@ -101,7 +95,6 @@ export async function POST(req: NextRequest) {
       level,
       subject,
       examBoard,
-      sourceNotes,
       questionNumber,
       subTopics,
       previousTitles,
@@ -109,7 +102,6 @@ export async function POST(req: NextRequest) {
       level?: string;
       subject?: string;
       examBoard?: string;
-      sourceNotes?: string;
       questionNumber?: number;
       subTopics?: SubTopicInput[];
       previousTitles?: string[];
@@ -142,24 +134,16 @@ ${
     ? `\nDo NOT repeat scenarios similar to: ${previousTitles.join("; ")}`
     : ""
 }
-${
-  sourceNotes?.trim()
-    ? `\nSyllabus Reference:\n"""\n${sourceNotes.trim().slice(0, 5000)}\n"""`
-    : ""
-}
 
-Authenticity Guidelines:
-1. Mimic real ${examBoard || ""} ${level || ""} ${subject || ""} exam papers: provide a rich overarching scenario (e.g. an unfamiliar applied context, experimental investigation, case study, system design, or source extract) plus optional \`dataOrContext\` (such as compact plain-text measurements, conditions, or observations) where natural for ${subject || "this subject"}.
-2. Structure the linked parts to escalate naturally like a real exam question:
-   - Early part(s): 2–3 marks applying core concepts/terminology directly to the scenario.
-   - Middle part(s): 3–5 marks analysing data/mechanisms, comparing outcomes, or explaining cause-and-effect in the scenario.
-   - Final part: 5–8 marks extended response / evaluation / synthesis drawing together the scenario and syllabus principles.
-3. NEVER use multiple-choice options. Every part must require a written response.
-4. Assign each part the exact \`subTopicId\` from the list above that it primarily tests.`;
+Guidelines:
+1. Mimic real ${examBoard || ""} ${level || ""} ${subject || ""} exam papers with an applied scenario + optional compact plain-text \`dataOrContext\`.
+2. Escalate parts naturally: (a) 2–3m direct application, (b) 3–5m data/mechanism analysis, (c) 5–8m extended synthesis/evaluation.
+3. NEVER use multiple choice. Assign each part its primary \`subTopicId\` from above.`;
 
     const result = await generateStructuredJson<GeneratedExamScenario>(
       prompt,
-      EXAM_SCENARIO_SCHEMA
+      EXAM_SCENARIO_SCHEMA,
+      "low"
     );
 
     const subMap = new Map(subTopics.map((s) => [s.id, s]));
@@ -174,7 +158,6 @@ Authenticity Guidelines:
         prompt: p.prompt,
         maxMarks: marks,
         expectedKeyPoints: p.expectedKeyPoints || [],
-        modelAnswer: p.modelAnswer || "",
       };
     });
 

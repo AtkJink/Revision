@@ -20,7 +20,6 @@ interface GeneratedQuestionsResponse {
     maxMarks: number;
     difficulty: "foundation" | "intermediate" | "extended";
     expectedKeyPoints: string[];
-    modelAnswer: string;
   }>;
 }
 
@@ -36,17 +35,16 @@ const QUESTIONS_SCHEMA = {
           aspect: {
             type: "string",
             description:
-              "Short 2-4 word label for the angle tested (e.g. 'Core Mechanism', 'Applied Analysis', 'Process Comparison').",
+              "Short 2-3 word angle tested (e.g. 'Core Mechanism', 'Applied Context', 'Comparison').",
           },
           prompt: {
             type: "string",
             description:
-              "A clear written-answer exam question. NEVER multiple choice.",
+              "Clear written-answer exam question. NEVER multiple choice.",
           },
           maxMarks: {
             type: "integer",
-            description:
-              "Total marks available for this question (varied between 2 and 6).",
+            description: "Total marks available (varied between 2 and 6).",
           },
           difficulty: {
             type: "string",
@@ -56,11 +54,7 @@ const QUESTIONS_SCHEMA = {
             type: "array",
             items: { type: "string" },
             description:
-              "Exact mark-scheme points required to earn full marks (length should match maxMarks).",
-          },
-          modelAnswer: {
-            type: "string",
-            description: "A concise, full-marks model written answer.",
+              "Concise mark-scheme bullet points required for full marks (length matches maxMarks).",
           },
         },
         required: [
@@ -70,7 +64,6 @@ const QUESTIONS_SCHEMA = {
           "maxMarks",
           "difficulty",
           "expectedKeyPoints",
-          "modelAnswer",
         ],
       },
     },
@@ -85,7 +78,6 @@ export async function POST(req: NextRequest) {
       level,
       subject,
       examBoard,
-      sourceNotes,
       mode,
       subTopics,
       questionsPerSubTopic,
@@ -93,7 +85,6 @@ export async function POST(req: NextRequest) {
       level?: string;
       subject?: string;
       examBoard?: string;
-      sourceNotes?: string;
       mode?: "diagnostic" | "revision";
       subTopics?: SubTopicInput[];
       questionsPerSubTopic?: number;
@@ -115,42 +106,31 @@ export async function POST(req: NextRequest) {
       .map(
         (s) =>
           `- id: "${s.id}" | Topic: "${s.topicTitle}" | Sub-topic: "${s.title}" | Scope: "${s.description}"${
-            s.keyTerms?.length
-              ? ` | Key terminology to apply: [${s.keyTerms.join(", ")}]`
-              : ""
-          }${s.mastery ? ` | Current mastery: ${s.mastery}` : ""}`
+            s.keyTerms?.length ? ` | Terms: [${s.keyTerms.join(", ")}]` : ""
+          }`
       )
       .join("\n");
 
-    const prompt = `You are a senior examiner writing closed-book written-answer exam questions.
+    const prompt = `Write closed-book written-answer exam questions for ${examBoard || ""} ${level || ""} ${subject || ""}.
 
-Context:
-- Level: ${level || "Not specified"}
-- Subject: ${subject || "Not specified"}
-- Exam Board: ${examBoard || "General"}
-- Mode: ${
+Mode: ${
       isDiagnostic
-        ? `Initialisation Quiz Chunk — generate EXACTLY ${countPerSub} distinct written questions per sub-topic below. Together, the ${countPerSub} questions MUST cover all major angles/aspects of that sub-topic (foundational understanding, mechanisms/processes, application of key terminology in context, comparison/cause-effect, and deeper synthesis) with VARYING total marks across the ${countPerSub} questions (for example: 2, 3, 4, 5, and 6 marks).`
-        : `Targeted Adaptive Revision — generate ${countPerSub} rigorous written question(s) per sub-topic worth 4 to 6 marks requiring active application of specific terminology, explanation, or analysis.`
+        ? `Initialisation Diagnostic — write EXACTLY ${countPerSub} distinct written questions per sub-topic below covering different aspects (mechanism, explanation, terminology in context, comparison, synthesis) with VARYING marks (e.g. 2, 3, 4, 5, 6 marks).`
+        : `Targeted Revision — write ${countPerSub} deeper written question(s) per sub-topic worth 4 to 6 marks requiring active application of terminology and reasoning.`
     }
-${
-  sourceNotes?.trim()
-    ? `\nReference Material (stay strictly aligned with this):\n"""\n${sourceNotes.trim().slice(0, 6000)}\n"""`
-    : ""
-}
 
-Target Sub-topic(s):
+Sub-topic(s):
 ${subTopicList}
 
-CRITICAL RULES:
-1. NEVER write multiple-choice questions, true/false questions, or give options (A/B/C/D).
-2. Questions should require applying concepts and subject terminology in full written explanations/workings (not mere 1-word definitions, since terminology definitions are practiced separately).
-3. Do NOT include hints in the question prompt.
-4. Ensure \`expectedKeyPoints\` contains exactly \`maxMarks\` concise, distinct mark-scheme points.`;
+Rules:
+1. NEVER use multiple choice or true/false.
+2. Require full written explanations applying concepts and terminology (not bare 1-word definitions).
+3. Keep each \`expectedKeyPoints\` item concise (1 short sentence per mark).`;
 
     const result = await generateStructuredJson<GeneratedQuestionsResponse>(
       prompt,
-      QUESTIONS_SCHEMA
+      QUESTIONS_SCHEMA,
+      "low"
     );
 
     const subTopicMap = new Map(subTopics.map((s) => [s.id, s]));
@@ -167,7 +147,6 @@ CRITICAL RULES:
         difficulty:
           q.difficulty || (isDiagnostic ? "intermediate" : "extended"),
         expectedKeyPoints: q.expectedKeyPoints || [],
-        modelAnswer: q.modelAnswer || "",
       };
     });
 

@@ -2,6 +2,8 @@ import { GoogleGenAI } from "@google/genai";
 
 const MODEL = "gemini-helium";
 
+export type ThinkingDepth = "minimal" | "low" | "medium" | "high";
+
 export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) {
@@ -25,7 +27,8 @@ function cleanJsonString(raw: string): string {
 
 export async function generateStructuredJson<T>(
   prompt: string,
-  schema: Record<string, unknown>
+  schema: Record<string, unknown>,
+  thinkingLevel: ThinkingDepth = "low"
 ): Promise<T> {
   const ai = getGeminiClient();
 
@@ -33,6 +36,9 @@ export async function generateStructuredJson<T>(
     model: MODEL,
     input: prompt,
     store: false,
+    generation_config: {
+      thinking_level: thinkingLevel,
+    },
     response_format: {
       type: "text",
       mime_type: "application/json",
@@ -50,7 +56,7 @@ export async function generateStructuredJson<T>(
     return JSON.parse(cleaned) as T;
   } catch {
     throw new Error(
-      "AI response was cut off or malformed JSON. Because requests are chunked, your saved items remain intact — please retry this chunk."
+      "AI response returned malformed JSON on this chunk. Retrying automatically..."
     );
   }
 }

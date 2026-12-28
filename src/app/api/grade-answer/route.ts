@@ -8,6 +8,7 @@ interface GradeResponse {
   feedback: string;
   strengths: string[];
   gaps: string[];
+  modelAnswer: string;
 }
 
 const GRADE_SCHEMA = {
@@ -33,8 +34,13 @@ const GRADE_SCHEMA = {
       description:
         "Specific mark-scheme points missed, imprecise terminology, or improvements needed.",
     },
+    modelAnswer: {
+      type: "string",
+      description:
+        "A concise, full-marks model answer demonstrating ideal exam phrasing.",
+    },
   },
-  required: ["awardedMarks", "feedback", "strengths", "gaps"],
+  required: ["awardedMarks", "feedback", "strengths", "gaps", "modelAnswer"],
 };
 
 export async function POST(req: NextRequest) {
@@ -48,7 +54,7 @@ export async function POST(req: NextRequest) {
         prompt: string;
         maxMarks: number;
         expectedKeyPoints: string[];
-        modelAnswer: string;
+        modelAnswer?: string;
       };
       userAnswer?: string;
     };
@@ -68,7 +74,8 @@ export async function POST(req: NextRequest) {
         feedback: "No answer was submitted.",
         strengths: [],
         gaps: question.expectedKeyPoints,
-        modelAnswer: question.modelAnswer,
+        modelAnswer:
+          question.modelAnswer || question.expectedKeyPoints.join(" "),
       });
     }
 
@@ -79,9 +86,7 @@ ${question.prompt}
 
 Mark Scheme Key Points:
 ${question.expectedKeyPoints.map((pt, i) => `${i + 1}. ${pt}`).join("\n")}
-
-Model Answer:
-${question.modelAnswer}
+${question.modelAnswer ? `\nReference Model Answer:\n${question.modelAnswer}` : ""}
 
 Student's Written Answer:
 """
@@ -90,13 +95,13 @@ ${trimmedAnswer}
 
 Marking Rules:
 1. Award marks strictly between 0 and ${question.maxMarks} based on how many mark-scheme concepts the student accurately demonstrated.
-2. Pay close attention to accurate use of subject-specific terminology at ${level || "this"} level. Do NOT award marks for vague colloquialisms where technical precision is required.
-3. In \`strengths\`, list what the student demonstrated accurately.
-4. In \`gaps\`, list the exact missing concepts, terminology improvements, or misconceptions.`;
+2. Require accurate subject-specific terminology for ${level || "this"} level.
+3. Provide \`strengths\`, \`gaps\`, and a concise full-marks \`modelAnswer\`.`;
 
     const result = await generateStructuredJson<GradeResponse>(
       prompt,
-      GRADE_SCHEMA
+      GRADE_SCHEMA,
+      "low"
     );
 
     const clampedMarks = Math.max(
@@ -111,7 +116,7 @@ Marking Rules:
       feedback: result.feedback,
       strengths: result.strengths || [],
       gaps: result.gaps || [],
-      modelAnswer: question.modelAnswer,
+      modelAnswer: question.modelAnswer || result.modelAnswer,
     });
   } catch (error) {
     console.error("grade-answer error:", error);
