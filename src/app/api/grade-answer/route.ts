@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
 
+export const maxDuration = 60;
+
 interface GradeResponse {
   awardedMarks: number;
   feedback: string;
@@ -18,18 +20,18 @@ const GRADE_SCHEMA = {
     feedback: {
       type: "string",
       description:
-        "Clear, constructive examiner feedback explaining why marks were awarded or lost.",
+        "Clear, constructive examiner feedback explaining why marks were awarded or lost, noting terminology precision.",
     },
     strengths: {
       type: "array",
       items: { type: "string" },
-      description: "Specific points the student got right.",
+      description: "Specific points and terminology the student got right.",
     },
     gaps: {
       type: "array",
       items: { type: "string" },
       description:
-        "Specific mark-scheme points missed, inaccurate, or needing clearer explanation.",
+        "Specific mark-scheme points missed, imprecise terminology, or improvements needed.",
     },
   },
   required: ["awardedMarks", "feedback", "strengths", "gaps"],
@@ -88,9 +90,9 @@ ${trimmedAnswer}
 
 Marking Rules:
 1. Award marks strictly between 0 and ${question.maxMarks} based on how many mark-scheme concepts the student accurately demonstrated.
-2. Accept valid phrasing/synonyms if the underlying concept is clearly and accurately stated, but do NOT award marks for vague hand-waving or factually incorrect statements.
+2. Pay close attention to accurate use of subject-specific terminology at ${level || "this"} level. Do NOT award marks for vague colloquialisms where technical precision is required.
 3. In \`strengths\`, list what the student demonstrated accurately.
-4. In \`gaps\`, list the exact missing concepts, misconceptions, or improvements needed for full marks.`;
+4. In \`gaps\`, list the exact missing concepts, terminology improvements, or misconceptions.`;
 
     const result = await generateStructuredJson<GradeResponse>(
       prompt,

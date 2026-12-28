@@ -13,18 +13,18 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Revision — Adaptive Written-Answer Study",
+  title: "Revision — Adaptive Study & Exam Mastery",
   description:
-    "AI-powered revision checklists, closed-book written diagnostics, and adaptive mastery tracking.",
+    "AI-crafted revision checklists, chunked closed-book diagnostics, terminology drills, and realistic exam scenario practice.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-slate-50 text-slate-900">
+      <body className="min-h-full flex flex-col bg-zinc-950 text-zinc-100 selection:bg-indigo-500/30 selection:text-indigo-200">
         {children}
       </body>
     </html>

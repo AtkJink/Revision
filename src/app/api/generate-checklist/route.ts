@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
 
+export const maxDuration = 60;
+
 interface GeneratedChecklist {
   title: string;
   topics: Array<{
@@ -9,6 +11,7 @@ interface GeneratedChecklist {
     subTopics: Array<{
       title: string;
       description: string;
+      keyTerms: string[];
     }>;
   }>;
 }
@@ -39,8 +42,14 @@ const CHECKLIST_SCHEMA = {
                   description:
                     "1-2 sentence scope of what the learner must understand and be able to explain.",
                 },
+                keyTerms: {
+                  type: "array",
+                  items: { type: "string" },
+                  description:
+                    "4 to 6 essential subject-specific technical terms belonging to this sub-topic.",
+                },
               },
-              required: ["title", "description"],
+              required: ["title", "description", "keyTerms"],
             },
           },
         },
@@ -84,8 +93,9 @@ ${
 
 Instructions:
 1. Break down the requested topics into a comprehensive, accurate revision checklist of main topics and specific sub-topics appropriate for the exact level (${level.trim()}).
-2. Avoid hallucinating obscure or out-of-scope material. Keep sub-topics concrete, testable, and distinct (aim for 3 to 6 sub-topics per main topic, and 2 to 6 main topics depending on breadth).
-3. Each sub-topic description should clearly state what the student needs to know or be able to explain in a written exam answer.`;
+2. Avoid hallucinating obscure or out-of-scope material. Keep sub-topics concrete, testable, and distinct (aim for 3 to 5 sub-topics per main topic).
+3. Each sub-topic description must clearly state what the student needs to know or explain in a written exam answer.
+4. For each sub-topic, list 4 to 6 essential technical terms (\`keyTerms\`) that examiners expect students to know and apply accurately.`;
 
     const result = await generateStructuredJson<GeneratedChecklist>(
       prompt,

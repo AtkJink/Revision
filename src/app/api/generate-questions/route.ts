@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
 
+export const maxDuration = 60;
+
 interface SubTopicInput {
   id: string;
   title: string;
   topicTitle: string;
   description: string;
+  keyTerms?: string[];
   mastery?: string;
 }
 
 interface GeneratedQuestionsResponse {
   questions: Array<{
     subTopicId: string;
+    aspect: string;
     prompt: string;
     maxMarks: number;
     difficulty: "foundation" | "intermediate" | "extended";
@@ -29,6 +33,11 @@ const QUESTIONS_SCHEMA = {
         type: "object",
         properties: {
           subTopicId: { type: "string" },
+          aspect: {
+            type: "string",
+            description:
+              "Short 2-4 word label for the angle tested (e.g. 'Core Mechanism', 'Applied Analysis', 'Process Comparison').",
+          },
           prompt: {
             type: "string",
             description:
@@ -36,7 +45,8 @@ const QUESTIONS_SCHEMA = {
           },
           maxMarks: {
             type: "integer",
-            description: "Total marks available for this question (between 2 and 8).",
+            description:
+              "Total marks available for this question (varied between 2 and 6).",
           },
           difficulty: {
             type: "string",
@@ -50,11 +60,12 @@ const QUESTIONS_SCHEMA = {
           },
           modelAnswer: {
             type: "string",
-            description: "A full-marks model written answer.",
+            description: "A concise, full-marks model written answer.",
           },
         },
         required: [
           "subTopicId",
+          "aspect",
           "prompt",
           "maxMarks",
           "difficulty",
@@ -70,13 +81,22 @@ const QUESTIONS_SCHEMA = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { level, subject, examBoard, sourceNotes, mode, subTopics } = body as {
+    const {
+      level,
+      subject,
+      examBoard,
+      sourceNotes,
+      mode,
+      subTopics,
+      questionsPerSubTopic,
+    } = body as {
       level?: string;
       subject?: string;
       examBoard?: string;
       sourceNotes?: string;
       mode?: "diagnostic" | "revision";
       subTopics?: SubTopicInput[];
+      questionsPerSubTopic?: number;
     };
 
     if (!subTopics || subTopics.length === 0) {
@@ -87,14 +107,22 @@ export async function POST(req: NextRequest) {
     }
 
     const isDiagnostic = mode === "diagnostic";
+    const countPerSub = isDiagnostic
+      ? Math.max(3, Math.min(6, questionsPerSubTopic ?? 5))
+      : Math.max(1, Math.min(3, questionsPerSubTopic ?? 1));
+
     const subTopicList = subTopics
       .map(
         (s) =>
-          `- id: "${s.id}" | Topic: "${s.topicTitle}" | Sub-topic: "${s.title}" | Scope: "${s.description}"${s.mastery ? ` | Current mastery: ${s.mastery}` : ""}`
+          `- id: "${s.id}" | Topic: "${s.topicTitle}" | Sub-topic: "${s.title}" | Scope: "${s.description}"${
+            s.keyTerms?.length
+              ? ` | Key terminology to apply: [${s.keyTerms.join(", ")}]`
+              : ""
+          }${s.mastery ? ` | Current mastery: ${s.mastery}` : ""}`
       )
       .join("\n");
 
-    const prompt = `You are an expert examiner writing closed-book written-answer exam questions.
+    const prompt = `You are a senior examiner writing closed-book written-answer exam questions.
 
 Context:
 - Level: ${level || "Not specified"}
@@ -102,23 +130,23 @@ Context:
 - Exam Board: ${examBoard || "General"}
 - Mode: ${
       isDiagnostic
-        ? "Initialisation Quiz (diagnostic: 1 broad, probing written question per sub-topic worth 3 to 4 marks to accurately test understanding)"
-        : "Targeted Revision (focus on weak areas: generate 1 deeper, higher-mark written question per sub-topic worth 4 to 6 marks, pushing explanation, application, or analysis)"
+        ? `Initialisation Quiz Chunk — generate EXACTLY ${countPerSub} distinct written questions per sub-topic below. Together, the ${countPerSub} questions MUST cover all major angles/aspects of that sub-topic (foundational understanding, mechanisms/processes, application of key terminology in context, comparison/cause-effect, and deeper synthesis) with VARYING total marks across the ${countPerSub} questions (for example: 2, 3, 4, 5, and 6 marks).`
+        : `Targeted Adaptive Revision — generate ${countPerSub} rigorous written question(s) per sub-topic worth 4 to 6 marks requiring active application of specific terminology, explanation, or analysis.`
     }
 ${
   sourceNotes?.trim()
-    ? `\nReference Material (stay aligned with this):\n"""\n${sourceNotes.trim().slice(0, 8000)}\n"""`
+    ? `\nReference Material (stay strictly aligned with this):\n"""\n${sourceNotes.trim().slice(0, 6000)}\n"""`
     : ""
 }
 
-Sub-topics to generate questions for (generate exactly 1 question per sub-topic, using its exact subTopicId):
+Target Sub-topic(s):
 ${subTopicList}
 
 CRITICAL RULES:
 1. NEVER write multiple-choice questions, true/false questions, or give options (A/B/C/D).
-2. Every question must require the student to write their own explanation, derivation, comparison, or worked answer in their own words.
+2. Questions should require applying concepts and subject terminology in full written explanations/workings (not mere 1-word definitions, since terminology definitions are practiced separately).
 3. Do NOT include hints in the question prompt.
-4. Make sure \`expectedKeyPoints\` has clear, specific mark-scheme points matching \`maxMarks\`.`;
+4. Ensure \`expectedKeyPoints\` contains exactly \`maxMarks\` concise, distinct mark-scheme points.`;
 
     const result = await generateStructuredJson<GeneratedQuestionsResponse>(
       prompt,
@@ -126,16 +154,18 @@ CRITICAL RULES:
     );
 
     const subTopicMap = new Map(subTopics.map((s) => [s.id, s]));
-    const enriched = result.questions.map((q, index) => {
-      const matched = subTopicMap.get(q.subTopicId) ?? subTopics[index] ?? subTopics[0];
+    const enriched = result.questions.map((q) => {
+      const matched = subTopicMap.get(q.subTopicId) ?? subTopics[0];
       return {
         id: crypto.randomUUID(),
         subTopicId: matched.id,
         subTopicTitle: matched.title,
         topicTitle: matched.topicTitle,
+        aspect: q.aspect || "Core Concept",
         prompt: q.prompt,
         maxMarks: Math.max(1, Math.min(10, q.maxMarks || 3)),
-        difficulty: q.difficulty || (isDiagnostic ? "intermediate" : "extended"),
+        difficulty:
+          q.difficulty || (isDiagnostic ? "intermediate" : "extended"),
         expectedKeyPoints: q.expectedKeyPoints || [],
         modelAnswer: q.modelAnswer || "",
       };

@@ -5,15 +5,30 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { LearnerSet, Topic } from "@/types/revision";
 import { upsertLearnerSet } from "@/lib/storage";
+import { safePostJson } from "@/lib/api-client";
+import { AiActivityVisualizer } from "@/components/AiActivityVisualizer";
 import {
   ArrowLeft,
   Sparkles,
-  Loader2,
   Plus,
   Trash2,
   Flag,
   Check,
+  BookA,
 } from "lucide-react";
+
+interface GeneratedChecklistResponse {
+  title: string;
+  topics: Array<{
+    title: string;
+    description?: string;
+    subTopics?: Array<{
+      title: string;
+      description: string;
+      keyTerms?: string[];
+    }>;
+  }>;
+}
 
 export default function NewLearnerSetPage() {
   const router = useRouter();
@@ -38,42 +53,32 @@ export default function NewLearnerSetPage() {
     setError(null);
 
     try {
-      const res = await fetch("/api/generate-checklist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await safePostJson<GeneratedChecklistResponse>(
+        "/api/generate-checklist",
+        {
           level,
           subject,
           examBoard,
           topicsInput,
           sourceNotes,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to generate checklist.");
-      }
-
-      const mappedTopics: Topic[] = (data.topics || []).map(
-        (t: {
-          title: string;
-          description?: string;
-          subTopics?: Array<{ title: string; description: string }>;
-        }) => ({
-          id: crypto.randomUUID(),
-          title: t.title,
-          description: t.description || "",
-          subTopics: (t.subTopics || []).map((st) => ({
-            id: crypto.randomUUID(),
-            title: st.title,
-            description: st.description,
-            mastery: "untested",
-            userFlaggedWeak: false,
-            scoreHistory: [],
-          })),
-        })
+        }
       );
+
+      const mappedTopics: Topic[] = (data.topics || []).map((t) => ({
+        id: crypto.randomUUID(),
+        title: t.title,
+        description: t.description || "",
+        subTopics: (t.subTopics || []).map((st) => ({
+          id: crypto.randomUUID(),
+          title: st.title,
+          description: st.description,
+          mastery: "untested",
+          userFlaggedWeak: false,
+          scoreHistory: [],
+          keyTerms: st.keyTerms || [],
+          terms: [],
+        })),
+      }));
 
       setDraftTitle(data.title || `${level.trim()} ${subject.trim()}`);
       setDraftTopics(mappedTopics);
@@ -155,6 +160,8 @@ export default function NewLearnerSetPage() {
                   mastery: "untested",
                   userFlaggedWeak: false,
                   scoreHistory: [],
+                  keyTerms: [],
+                  terms: [],
                 },
               ],
             }
@@ -177,8 +184,10 @@ export default function NewLearnerSetPage() {
       topics: draftTopics,
       diagnosticCompleted: false,
       diagnosticQuestions: [],
+      diagnosticGeneratedSubTopicIds: [],
       diagnosticIndex: 0,
       attempts: [],
+      examAttempts: [],
       createdAt: now,
       updatedAt: now,
     };
@@ -188,41 +197,55 @@ export default function NewLearnerSetPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-20 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+            className="inline-flex items-center gap-2 text-sm font-medium text-zinc-400 hover:text-zinc-100"
           >
             <ArrowLeft className="h-4 w-4" />
-            Back to Dashboard
+            Dashboard
           </Link>
-          <span className="text-sm font-semibold text-slate-900">
-            New Learner Set
+          <span className="text-sm font-semibold text-zinc-200">
+            Create Learner Set
           </span>
         </div>
       </header>
 
       <main className="mx-auto max-w-4xl px-6 py-10">
-        {!draftTopics ? (
+        {generating ? (
+          <AiActivityVisualizer
+            title={`Mapping ${level} ${subject} Curriculum`}
+            subtitle="Structuring main topics, testable sub-topics, and core technical vocabulary."
+            stages={[
+              "Parsing qualification level & exam-board scope...",
+              sourceNotes.trim()
+                ? "Anchoring structure against your pasted syllabus notes..."
+                : "Validating topic boundaries to prevent off-syllabus drift...",
+              "Breaking down main topics into distinct testable sub-topics...",
+              "Extracting essential technical terminology per sub-topic...",
+            ]}
+          />
+        ) : !draftTopics ? (
           <form
             onSubmit={handleGenerate}
-            className="space-y-6 rounded-2xl border border-slate-200 bg-white p-8 shadow-sm"
+            className="space-y-6 rounded-3xl border border-zinc-800 bg-zinc-900/80 p-8 shadow-2xl ring-1 ring-white/[0.03]"
           >
             <div>
-              <h1 className="text-2xl font-bold text-slate-900">
+              <h1 className="text-2xl font-bold text-zinc-100">
                 Build your revision checklist
               </h1>
-              <p className="mt-1 text-sm text-slate-600">
-                Tell Gemini what you are studying. You can review and edit every
-                sub-topic before starting your initialisation quiz.
+              <p className="mt-1 text-sm text-zinc-400">
+                Provide your study details below. Gemini will structure a complete
+                sub-topic & terminology blueprint that you can edit before
+                generating your quiz.
               </p>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Level *
                 </label>
                 <input
@@ -231,12 +254,12 @@ export default function NewLearnerSetPage() {
                   value={level}
                   onChange={(e) => setLevel(e.target.value)}
                   placeholder="e.g. A-Level, GCSE, AP, Year 2"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Subject *
                 </label>
                 <input
@@ -245,26 +268,26 @@ export default function NewLearnerSetPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. Biology, Computer Science"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Exam Board (Optional)
                 </label>
                 <input
                   type="text"
                   value={examBoard}
                   onChange={(e) => setExamBoard(e.target.value)}
-                  placeholder="e.g. AQA, Edexcel, IB"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  placeholder="e.g. AQA, Edexcel, OCR, IB"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 Topics to Cover *
               </label>
               <textarea
@@ -273,25 +296,25 @@ export default function NewLearnerSetPage() {
                 value={topicsInput}
                 onChange={(e) => setTopicsInput(e.target.value)}
                 placeholder="e.g. Photosynthesis, Cellular Respiration, Genetics and Inheritance, Natural Selection"
-                className="w-full rounded-xl border border-slate-300 p-3.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 Syllabus / Specification / Notes (Recommended)
               </label>
               <textarea
                 rows={5}
                 value={sourceNotes}
                 onChange={(e) => setSourceNotes(e.target.value)}
-                placeholder="Paste your official syllabus bullet points or class notes here. This keeps the AI grounded and prevents off-syllabus material."
-                className="w-full rounded-xl border border-slate-300 p-3.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                placeholder="Paste your official syllabus bullet points or class notes here to anchor questions, terminology, and exam scenarios strictly to your course."
+                className="w-full rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
 
             {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-700">
+              <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
                 {error}
               </div>
             )}
@@ -299,75 +322,64 @@ export default function NewLearnerSetPage() {
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={generating}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-500"
               >
-                {generating ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Generating Checklist...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    Generate Checklist
-                  </>
-                )}
+                <Sparkles className="h-4 w-4" />
+                Generate Checklist
               </button>
             </div>
           </form>
         ) : (
           <div className="space-y-6">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="rounded-3xl border border-zinc-800 bg-zinc-900/85 p-6 shadow-xl">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex-1">
-                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
                     Learner Set Title
                   </label>
                   <input
                     type="text"
                     value={draftTitle}
                     onChange={(e) => setDraftTitle(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-lg font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2 text-lg font-bold text-zinc-100 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={() => setDraftTopics(null)}
-                    className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    className="rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-700"
                   >
-                    Back
+                    Edit Inputs
                   </button>
                   <button
                     type="button"
                     onClick={handleSaveSet}
-                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500"
                   >
                     <Check className="h-4 w-4" />
                     Save Learner Set
                   </button>
                 </div>
               </div>
-              <p className="mt-3 text-xs text-slate-500">
-                Review the checklist below: rename or remove anything off-scope,
-                add missing sub-topics, or pre-flag areas you already know you
-                struggle with.
+              <p className="mt-3 text-xs text-zinc-400">
+                Review your blueprint: edit titles, prune off-scope items, add
+                custom sub-topics, or pre-flag areas you already find difficult.
               </p>
             </div>
 
             {draftTopics.map((topic) => (
               <div
                 key={topic.id}
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+                className="rounded-3xl border border-zinc-800 bg-zinc-900/75 p-6 shadow-lg"
               >
-                <div className="mb-4 flex items-center justify-between">
+                <div className="mb-4 flex items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">
+                    <h2 className="text-lg font-bold text-zinc-100">
                       {topic.title}
                     </h2>
                     {topic.description && (
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-zinc-400">
                         {topic.description}
                       </p>
                     )}
@@ -375,7 +387,7 @@ export default function NewLearnerSetPage() {
                   <button
                     type="button"
                     onClick={() => addSubTopic(topic.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800/80 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add Sub-topic
@@ -386,9 +398,9 @@ export default function NewLearnerSetPage() {
                   {topic.subTopics.map((sub) => (
                     <div
                       key={sub.id}
-                      className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/60 p-4 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-3 rounded-2xl border border-zinc-800/90 bg-zinc-950/60 p-4 sm:flex-row sm:items-start sm:justify-between"
                     >
-                      <div className="flex-1 space-y-1">
+                      <div className="flex-1 space-y-1.5">
                         <input
                           type="text"
                           value={sub.title}
@@ -399,23 +411,35 @@ export default function NewLearnerSetPage() {
                               e.target.value
                             )
                           }
-                          className="w-full rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-slate-900 focus:border-slate-300 focus:bg-white focus:outline-none"
+                          className="w-full rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-zinc-100 focus:border-zinc-700 focus:bg-zinc-900 focus:outline-none"
                         />
-                        <p className="px-1.5 text-xs text-slate-600">
+                        <p className="px-1.5 text-xs leading-relaxed text-zinc-400">
                           {sub.description}
                         </p>
+                        {sub.keyTerms.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 px-1.5 pt-1">
+                            <BookA className="h-3.5 w-3.5 text-violet-400" />
+                            {sub.keyTerms.map((term, idx) => (
+                              <span
+                                key={idx}
+                                className="rounded-md border border-violet-500/20 bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-300"
+                              >
+                                {term}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
                         <button
                           type="button"
                           onClick={() => toggleFlagWeak(topic.id, sub.id)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                             sub.userFlaggedWeak
-                              ? "border-rose-300 bg-rose-50 text-rose-700"
-                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                              ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                              : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
                           }`}
-                          title="Flag as an area you struggle with"
                         >
                           <Flag className="h-3.5 w-3.5" />
                           {sub.userFlaggedWeak ? "Struggling" : "Flag Weak"}
@@ -424,7 +448,7 @@ export default function NewLearnerSetPage() {
                         <button
                           type="button"
                           onClick={() => removeSubTopic(topic.id, sub.id)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          className="rounded-xl p-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400"
                           title="Remove sub-topic"
                         >
                           <Trash2 className="h-4 w-4" />

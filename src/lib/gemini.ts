@@ -12,6 +12,17 @@ export function getGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({ apiKey });
 }
 
+function cleanJsonString(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("```")) {
+    return trimmed
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+  }
+  return trimmed;
+}
+
 export async function generateStructuredJson<T>(
   prompt: string,
   schema: Record<string, unknown>
@@ -34,5 +45,12 @@ export async function generateStructuredJson<T>(
     throw new Error("Gemini returned an empty response.");
   }
 
-  return JSON.parse(text) as T;
+  const cleaned = cleanJsonString(text);
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    throw new Error(
+      "AI response was cut off or malformed JSON. Because requests are chunked, your saved items remain intact — please retry this chunk."
+    );
+  }
 }
