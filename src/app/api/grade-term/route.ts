@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
+import { streamJsonResponse } from "@/lib/stream-response";
 
 export const maxDuration = 60;
 
@@ -14,7 +15,8 @@ const TERM_GRADE_SCHEMA = {
   properties: {
     awardedMarks: {
       type: "integer",
-      description: "0 (incorrect), 1 (partially accurate), or 2 (exam-accurate).",
+      description:
+        "0 (incorrect), 1 (partially accurate), or 2 (exam-accurate).",
     },
     feedback: {
       type: "string",
@@ -32,20 +34,27 @@ const TERM_GRADE_SCHEMA = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { level, subject, examBoard, subTopicTitle, drillType, termItem, userAnswer } =
-      body as {
-        level?: string;
-        subject?: string;
-        examBoard?: string;
-        subTopicTitle?: string;
-        drillType?: "define" | "identify";
-        termItem?: {
-          term: string;
-          definition: string;
-          examTip?: string;
-        };
-        userAnswer?: string;
+    const {
+      level,
+      subject,
+      examBoard,
+      subTopicTitle,
+      drillType,
+      termItem,
+      userAnswer,
+    } = body as {
+      level?: string;
+      subject?: string;
+      examBoard?: string;
+      subTopicTitle?: string;
+      drillType?: "define" | "identify";
+      termItem?: {
+        term: string;
+        definition: string;
+        examTip?: string;
       };
+      userAnswer?: string;
+    };
 
     if (!termItem?.term || typeof userAnswer !== "string") {
       return NextResponse.json(
@@ -67,49 +76,37 @@ export async function POST(req: NextRequest) {
 
     const isIdentify = drillType === "identify";
 
-    const prompt = `You are a ${level || ""} ${subject || ""} (${examBoard || "General"}) examiner grading a closed-book terminology drill for "${subTopicTitle || ""}".
+    const prompt = `Grade this ${level || ""} ${subject || ""} (${examBoard || "General"}) terminology response for "${subTopicTitle || ""}".
 
-Target Term: ${termItem.term}
-Official Definition: ${termItem.definition}
-${termItem.examTip ? `Examiner Note: ${termItem.examTip}` : ""}
-
-Drill Mode: ${
+Term: ${termItem.term}
+Definition: ${termItem.definition}
+Mode: ${
       isIdentify
-        ? "Reverse Recall — Student was shown the definition/mechanism without the term name and asked to write the exact technical term (plus any brief clarifying context)."
-        : "Written Definition — Student was given the technical term and asked to write an accurate exam-standard definition in their own words."
+        ? "Student saw the definition and had to write the exact technical term."
+        : "Student saw the term and had to write an exam-accurate definition."
     }
 
-Student's Response:
-"""
-${trimmed}
-"""
+Student Response: "${trimmed}"
 
-Grading (out of 2 marks):
-- 2 marks: ${
-      isIdentify
-        ? "Accurately names the exact technical term (minor spelling slips allowed only if unambiguous and not confusing with another scientific/technical term)."
-        : "Captures the core meaning accurately with appropriate technical precision for this level."
-    }
-- 1 mark: ${
-      isIdentify
-        ? "Closely related/synonymous concept or partially named multi-word term."
-        : "Shows partial understanding of the concept but omits a critical condition/detail or uses overly vague phrasing."
-    }
-- 0 marks: Incorrect or too vague to earn credit.`;
+Award 2 (accurate), 1 (partial), or 0 (incorrect).`;
 
-    const result = await generateStructuredJson<TermGradeResponse>(
-      prompt,
-      TERM_GRADE_SCHEMA
-    );
+    return streamJsonResponse(async () => {
+      const result = await generateStructuredJson<TermGradeResponse>(
+        prompt,
+        TERM_GRADE_SCHEMA,
+        "minimal",
+        "gemini-3.5-flash-lite"
+      );
 
-    const marks = Math.max(0, Math.min(2, Math.round(result.awardedMarks)));
+      const marks = Math.max(0, Math.min(2, Math.round(result.awardedMarks)));
 
-    return NextResponse.json({
-      awardedMarks: marks,
-      maxMarks: 2,
-      percentage: Math.round((marks / 2) * 100),
-      feedback: result.feedback,
-      missingNuance: result.missingNuance,
+      return {
+        awardedMarks: marks,
+        maxMarks: 2,
+        percentage: Math.round((marks / 2) * 100),
+        feedback: result.feedback,
+        missingNuance: result.missingNuance,
+      };
     });
   } catch (error) {
     console.error("grade-term error:", error);

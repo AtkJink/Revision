@@ -53,6 +53,7 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
   const [gradingMatrix, setGradingMatrix] = useState<ActivityMatrixItem[]>([]);
   const [completedSession, setCompletedSession] =
     useState<ExamSessionAttempt | null>(null);
+  const [usingPreloadedId, setUsingPreloadedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (scenarios.length === 0 || completedSession || grading) return;
@@ -297,6 +298,11 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
 
     onUpdateSet((prevSet) => ({
       ...prevSet,
+      preloadedExamScenarios: usingPreloadedId
+        ? (prevSet.preloadedExamScenarios || []).filter(
+            (p) => p.id !== usingPreloadedId
+          )
+        : prevSet.preloadedExamScenarios,
       attempts: [...individualAttempts, ...prevSet.attempts],
       examAttempts: [sessionResult, ...(prevSet.examAttempts || [])],
       topics: prevSet.topics.map((t) => ({
@@ -685,8 +691,40 @@ export function ExamPracticeView({ set, onUpdateSet }: ExamPracticeViewProps) {
   }
 
   // Seamless Exam Configurator Landing
+  const preloadedList = set.preloadedExamScenarios || [];
+
   return (
     <div className="space-y-6">
+      {preloadedList.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-emerald-500/30 bg-emerald-500/10 p-6 shadow-lg">
+          <div>
+            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-0.5 text-xs font-semibold text-emerald-300">
+              Instant Zero-Wait Ready
+            </span>
+            <h3 className="mt-2 text-lg font-bold text-zinc-100">
+              {preloadedList[0].title} ({preloadedList[0].totalMarks} marks)
+            </h3>
+            <p className="mt-0.5 text-xs text-zinc-300">
+              Preloaded overarching scenario covering {preloadedList[0].topicFocus} — open immediately with zero loading.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setUsingPreloadedId(preloadedList[0].id);
+              setScenarios([preloadedList[0]]);
+              setAnswers({});
+              setActiveScenarioIdx(0);
+              setElapsedSeconds(0);
+            }}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-emerald-500/20 hover:bg-emerald-500"
+          >
+            <Sparkles className="h-4 w-4" />
+            Sit Preloaded Exam Now
+          </button>
+        </div>
+      )}
+
       <div className="rounded-3xl border border-zinc-800 bg-zinc-900/80 p-6 sm:p-8 shadow-xl">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-0.5 text-xs font-semibold text-indigo-300">
           <FileText className="h-3.5 w-3.5" /> Exam-Style Scenario Simulator

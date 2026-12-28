@@ -136,6 +136,7 @@ export interface LearnerSet {
   diagnosticIndex: number;
   attempts: QuestionAttempt[];
   examAttempts: ExamSessionAttempt[];
+  preloadedExamScenarios?: ExamScenarioQuestion[];
   createdAt: string;
   updatedAt: string;
 }

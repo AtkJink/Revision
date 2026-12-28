@@ -61,7 +61,7 @@ async function readNdjsonStream<TResponse>(res: Response): Promise<TResponse> {
           return msg.data as TResponse;
         }
       }
-      throw new Error("Stream ended before returning a result.");
+      throw new Error("Server chunk timed out mid-stream.");
     }
   }
 }
@@ -83,11 +83,17 @@ export async function safePostJson<TResponse>(
       throw new Error("Request cancelled.");
     }
 
+    // On retry after a timeout/interruption, signal the API route to use the ultra-fast lite model
+    const effectivePayload =
+      attempt >= 1 && payload && typeof payload === "object" && !Array.isArray(payload)
+        ? { ...(payload as Record<string, unknown>), preferFastModel: true }
+        : payload;
+
     try {
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(effectivePayload),
         signal: options?.signal,
       });
 
@@ -116,7 +122,7 @@ export async function safePostJson<TResponse>(
 
         if (attempt < maxRetries && isRetryableStatus(res.status || 504)) {
           options?.onRetry?.(attempt + 1, errMsg);
-          await sleep(1400 * (attempt + 1));
+          await sleep(1000 * (attempt + 1));
           continue;
         }
         throw new Error(errMsg);
@@ -135,7 +141,7 @@ export async function safePostJson<TResponse>(
           isRetryableStatus(res.status)
         ) {
           options?.onRetry?.(attempt + 1, message);
-          await sleep(1400 * (attempt + 1));
+          await sleep(1000 * (attempt + 1));
           continue;
         }
         throw new Error(message);
@@ -150,7 +156,7 @@ export async function safePostJson<TResponse>(
       const isPermanent = lastError.message.includes("GEMINI_API_KEY");
       if (!isPermanent && attempt < maxRetries) {
         options?.onRetry?.(attempt + 1, lastError.message);
-        await sleep(1400 * (attempt + 1));
+        await sleep(1000 * (attempt + 1));
         continue;
       }
       throw lastError;

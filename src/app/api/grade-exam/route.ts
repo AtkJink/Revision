@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
+import { streamJsonResponse } from "@/lib/stream-response";
 import { ExamScenarioQuestion } from "@/types/revision";
 
 export const maxDuration = 60;
@@ -22,7 +23,7 @@ const GRADE_EXAM_SCHEMA = {
     scenarioCommentary: {
       type: "string",
       description:
-        "2-3 sentence examiner overview of how well the student engaged with the overarching scenario and applied terminology.",
+        "2-sentence examiner overview of scenario linkage and terminology.",
     },
     partGrades: {
       type: "array",
@@ -42,7 +43,7 @@ const GRADE_EXAM_SCHEMA = {
           },
           modelAnswer: {
             type: "string",
-            description: "Concise full-marks model answer referencing the scenario.",
+            description: "Concise full-marks model answer.",
           },
         },
         required: [
@@ -62,12 +63,20 @@ const GRADE_EXAM_SCHEMA = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { level, subject, examBoard, scenarioQuestion, answers } = body as {
+    const {
+      level,
+      subject,
+      examBoard,
+      scenarioQuestion,
+      answers,
+      preferFastModel = false,
+    } = body as {
       level?: string;
       subject?: string;
       examBoard?: string;
       scenarioQuestion?: ExamScenarioQuestion;
       answers?: Record<string, string>;
+      preferFastModel?: boolean;
     };
 
     if (!scenarioQuestion || !answers) {
@@ -92,64 +101,69 @@ ${studentAns || "[No answer written]"}
       })
       .join("\n\n");
 
-    const prompt = `You are a senior ${examBoard || ""} ${level || ""} ${subject || ""} examiner marking a multi-part scenario exam question.
+    const prompt = `Mark this ${examBoard || ""} ${level || ""} ${subject || ""} multi-part scenario exam question.
 
-Overarching Scenario:
+Scenario:
 """
 ${scenarioQuestion.scenario}
-${scenarioQuestion.dataOrContext ? `\nData / Context:\n${scenarioQuestion.dataOrContext}` : ""}
+${scenarioQuestion.dataOrContext ? `\nData:\n${scenarioQuestion.dataOrContext}` : ""}
 """
 
-Parts & Student Responses:
 ${partsBlock}
 
-Marking Instructions:
-1. Mark each part strictly against its mark scheme AND whether the student linked their answer to the overarching scenario/data.
-2. Award 0 marks for blank responses, but still provide a concise full-marks \`modelAnswer\` for every part.
-3. Require accurate technical terminology for ${level || ""} ${subject || ""}.
-4. Return a grade entry for every part using its exact \`partId\`.`;
+Rules:
+1. Mark strictly against each part's mark scheme, scenario linkage, and terminology.
+2. Award 0 marks for blank answers, providing a concise \`modelAnswer\` for every part.`;
 
-    const result = await generateStructuredJson<GradedExamResponse>(
-      prompt,
-      GRADE_EXAM_SCHEMA,
-      "low"
-    );
+    const modelToUse = preferFastModel
+      ? "gemini-3.5-flash-lite"
+      : "gemini-helium";
 
-    const gradeMap = new Map(
-      (result.partGrades || []).map((g) => [g.partId, g])
-    );
+    return streamJsonResponse(async () => {
+      const result = await generateStructuredJson<GradedExamResponse>(
+        prompt,
+        GRADE_EXAM_SCHEMA,
+        "minimal",
+        modelToUse
+      );
 
-    const normalizedGrades = scenarioQuestion.parts.map((part) => {
-      const g = gradeMap.get(part.id);
-      const userAnswer = (answers[part.id] || "").trim();
-      const awarded = !userAnswer
-        ? 0
-        : Math.max(
-            0,
-            Math.min(part.maxMarks, Math.round(g?.awardedMarks ?? 0))
-          );
+      const gradeMap = new Map(
+        (result.partGrades || []).map((g) => [g.partId, g])
+      );
+
+      const normalizedGrades = scenarioQuestion.parts.map((part) => {
+        const g = gradeMap.get(part.id);
+        const userAnswer = (answers[part.id] || "").trim();
+        const awarded = !userAnswer
+          ? 0
+          : Math.max(
+              0,
+              Math.min(part.maxMarks, Math.round(g?.awardedMarks ?? 0))
+            );
+        return {
+          partId: part.id,
+          label: part.label,
+          subTopicId: part.subTopicId,
+          subTopicTitle: part.subTopicTitle,
+          maxMarks: part.maxMarks,
+          awardedMarks: awarded,
+          percentage: Math.round((awarded / part.maxMarks) * 100),
+          userAnswer,
+          feedback:
+            g?.feedback || (userAnswer ? "Marked." : "No answer submitted."),
+          strengths: userAnswer ? g?.strengths || [] : [],
+          gaps: userAnswer ? g?.gaps || [] : part.expectedKeyPoints,
+          modelAnswer:
+            part.modelAnswer ||
+            g?.modelAnswer ||
+            part.expectedKeyPoints.join(" "),
+        };
+      });
+
       return {
-        partId: part.id,
-        label: part.label,
-        subTopicId: part.subTopicId,
-        subTopicTitle: part.subTopicTitle,
-        maxMarks: part.maxMarks,
-        awardedMarks: awarded,
-        percentage: Math.round((awarded / part.maxMarks) * 100),
-        userAnswer,
-        feedback: g?.feedback || (userAnswer ? "Marked." : "No answer submitted."),
-        strengths: userAnswer ? g?.strengths || [] : [],
-        gaps: userAnswer ? g?.gaps || [] : part.expectedKeyPoints,
-        modelAnswer:
-          part.modelAnswer ||
-          g?.modelAnswer ||
-          part.expectedKeyPoints.join(" "),
+        scenarioCommentary: result.scenarioCommentary,
+        partGrades: normalizedGrades,
       };
-    });
-
-    return NextResponse.json({
-      scenarioCommentary: result.scenarioCommentary,
-      partGrades: normalizedGrades,
     });
   } catch (error) {
     console.error("grade-exam error:", error);

@@ -40,22 +40,22 @@ const EXAM_SCENARIO_SCHEMA = {
     scenario: {
       type: "string",
       description:
-        "Realistic exam-paper stimulus/overarching scenario (2 paragraphs): e.g. experimental investigation, case study, clinical/engineering context, or analytical source.",
+        "Realistic exam-paper stimulus/overarching scenario (2 concise paragraphs): e.g. experimental setup, case study, or analytical context.",
     },
     dataOrContext: {
       type: "string",
       description:
-        "Optional supporting table, experimental observations, or figures in plain text for parts (a)-(c) to reference. Empty string if not applicable.",
+        "Optional compact plain-text table, experimental readings, or context block. Empty string if not applicable.",
     },
     parts: {
       type: "array",
-      description: "3 to 4 linked exam sub-questions: (a), (b), (c), etc.",
+      description: "3 linked exam sub-questions: (a), (b), (c).",
       items: {
         type: "object",
         properties: {
           label: {
             type: "string",
-            description: "Sub-question label such as '(a)', '(b)', '(c)'.",
+            description: "Sub-question label: '(a)', '(b)', '(c)'.",
           },
           subTopicId: {
             type: "string",
@@ -68,7 +68,7 @@ const EXAM_SCENARIO_SCHEMA = {
           },
           maxMarks: {
             type: "integer",
-            description: "Marks for this part (between 2 and 8).",
+            description: "Marks for this part (between 2 and 6).",
           },
           expectedKeyPoints: {
             type: "array",
@@ -99,6 +99,7 @@ export async function POST(req: NextRequest) {
       questionNumber,
       subTopics,
       previousTitles,
+      preferFastModel = false,
     } = body as {
       level?: string;
       subject?: string;
@@ -106,6 +107,7 @@ export async function POST(req: NextRequest) {
       questionNumber?: number;
       subTopics?: SubTopicInput[];
       previousTitles?: string[];
+      preferFastModel?: boolean;
     };
 
     if (!subTopics || subTopics.length === 0) {
@@ -124,34 +126,37 @@ export async function POST(req: NextRequest) {
       )
       .join("\n");
 
-    const prompt = `You are a lead exam paper writer for ${examBoard || "official"} ${level || ""} ${subject || ""}.
+    const prompt = `Write ONE multi-part ${examBoard || ""} ${level || ""} ${subject || ""} exam question (Question ${questionNumber || 1}) with an overarching scenario and 3 linked written sub-questions: (a), (b), (c).
 
-Write ONE authentic, multi-part exam-style question (Question ${questionNumber || 1}) featuring an overarching scenario/stimulus and 3 to 4 linked written sub-questions: (a), (b), (c)${subTopics.length > 2 ? ", (d)" : ""}.
-
-Sub-topics to weave into this scenario:
+Sub-topics to synthesize:
 ${subTopicList}
 ${
   previousTitles?.length
-    ? `\nDo NOT repeat scenarios similar to: ${previousTitles.join("; ")}`
+    ? `\nAvoid scenarios similar to: ${previousTitles.join("; ")}`
     : ""
 }
 
 Guidelines:
-1. Mimic real ${examBoard || ""} ${level || ""} ${subject || ""} exam papers with an applied scenario + optional compact plain-text \`dataOrContext\`.
-2. Escalate parts naturally: (a) 2–3m direct application, (b) 3–5m data/mechanism analysis, (c) 5–8m extended synthesis/evaluation.
-3. NEVER use multiple choice. Assign each part its primary \`subTopicId\` from above.`;
+1. Provide a realistic applied scenario + optional compact plain-text \`dataOrContext\`.
+2. Escalate parts: (a) 2–3m direct application, (b) 3–4m analysis, (c) 5–6m extended synthesis.
+3. NEVER use multiple choice. Assign each part its primary \`subTopicId\`.`;
+
+    const modelToUse = preferFastModel
+      ? "gemini-3.5-flash-lite"
+      : "gemini-helium";
 
     return streamJsonResponse(async () => {
       const result = await generateStructuredJson<GeneratedExamScenario>(
         prompt,
         EXAM_SCENARIO_SCHEMA,
-        "low",
-        "gemini-helium"
+        "minimal",
+        modelToUse
       );
 
       const subMap = new Map(subTopics.map((s) => [s.id, s]));
       const parts = (result.parts || []).map((p, idx) => {
-        const matched = subMap.get(p.subTopicId) ?? subTopics[idx % subTopics.length];
+        const matched =
+          subMap.get(p.subTopicId) ?? subTopics[idx % subTopics.length];
         const marks = Math.max(1, Math.min(10, p.maxMarks || 4));
         return {
           id: crypto.randomUUID(),

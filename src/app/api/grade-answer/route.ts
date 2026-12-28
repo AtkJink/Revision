@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
+import { streamJsonResponse } from "@/lib/stream-response";
 
 export const maxDuration = 60;
 
@@ -8,12 +9,11 @@ interface GradeResponse {
   feedback: string;
   strengths: string[];
   gaps: string[];
-  modelAnswer: string;
+  modelAnswer?: string;
 }
 
-const GRADE_SCHEMA = {
-  type: "object",
-  properties: {
+function buildGradeSchema(needsModelAnswer: boolean) {
+  const properties: Record<string, unknown> = {
     awardedMarks: {
       type: "integer",
       description: "Marks awarded from 0 up to maxMarks.",
@@ -21,32 +21,47 @@ const GRADE_SCHEMA = {
     feedback: {
       type: "string",
       description:
-        "Clear, constructive examiner feedback explaining why marks were awarded or lost, noting terminology precision.",
+        "Concise, constructive examiner feedback (1-2 sentences) noting terminology precision.",
     },
     strengths: {
       type: "array",
       items: { type: "string" },
-      description: "Specific points and terminology the student got right.",
+      description: "Specific points the student got right.",
     },
     gaps: {
       type: "array",
       items: { type: "string" },
-      description:
-        "Specific mark-scheme points missed, imprecise terminology, or improvements needed.",
+      description: "Specific mark-scheme points missed or needing improvement.",
     },
-    modelAnswer: {
+  };
+
+  const required = ["awardedMarks", "feedback", "strengths", "gaps"];
+  if (needsModelAnswer) {
+    properties.modelAnswer = {
       type: "string",
-      description:
-        "A concise, full-marks model answer demonstrating ideal exam phrasing.",
-    },
-  },
-  required: ["awardedMarks", "feedback", "strengths", "gaps", "modelAnswer"],
-};
+      description: "Concise full-marks model answer.",
+    };
+    required.push("modelAnswer");
+  }
+
+  return {
+    type: "object",
+    properties,
+    required,
+  };
+}
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { level, subject, examBoard, question, userAnswer } = body as {
+    const {
+      level,
+      subject,
+      examBoard,
+      question,
+      userAnswer,
+      preferFastModel = false,
+    } = body as {
       level?: string;
       subject?: string;
       examBoard?: string;
@@ -57,6 +72,7 @@ export async function POST(req: NextRequest) {
         modelAnswer?: string;
       };
       userAnswer?: string;
+      preferFastModel?: boolean;
     };
 
     if (!question?.prompt || typeof userAnswer !== "string") {
@@ -79,44 +95,55 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const prompt = `You are a strict, fair ${level || ""} ${subject || ""} (${examBoard || "General"}) examiner marking a closed-book written response.
+    const hasPreloadedModel = Boolean(question.modelAnswer?.trim());
+
+    const prompt = `Mark this ${level || ""} ${subject || ""} (${examBoard || "General"}) written response.
 
 Question (${question.maxMarks} marks):
 ${question.prompt}
 
-Mark Scheme Key Points:
+Mark Scheme:
 ${question.expectedKeyPoints.map((pt, i) => `${i + 1}. ${pt}`).join("\n")}
-${question.modelAnswer ? `\nReference Model Answer:\n${question.modelAnswer}` : ""}
+${hasPreloadedModel ? `\nModel Answer:\n${question.modelAnswer}` : ""}
 
-Student's Written Answer:
+Student Answer:
 """
 ${trimmedAnswer}
 """
 
-Marking Rules:
-1. Award marks strictly between 0 and ${question.maxMarks} based on how many mark-scheme concepts the student accurately demonstrated.
-2. Require accurate subject-specific terminology for ${level || "this"} level.
-3. Provide \`strengths\`, \`gaps\`, and a concise full-marks \`modelAnswer\`.`;
+Rules:
+1. Award 0 to ${question.maxMarks} marks strictly against the mark scheme and technical terminology precision.
+2. Keep feedback, strengths, and gaps concise and actionable.`;
 
-    const result = await generateStructuredJson<GradeResponse>(
-      prompt,
-      GRADE_SCHEMA,
-      "low"
-    );
+    const modelToUse = preferFastModel
+      ? "gemini-3.5-flash-lite"
+      : "gemini-helium";
 
-    const clampedMarks = Math.max(
-      0,
-      Math.min(question.maxMarks, Math.round(result.awardedMarks))
-    );
-    const percentage = Math.round((clampedMarks / question.maxMarks) * 100);
+    return streamJsonResponse(async () => {
+      const result = await generateStructuredJson<GradeResponse>(
+        prompt,
+        buildGradeSchema(!hasPreloadedModel),
+        "minimal",
+        modelToUse
+      );
 
-    return NextResponse.json({
-      awardedMarks: clampedMarks,
-      percentage,
-      feedback: result.feedback,
-      strengths: result.strengths || [],
-      gaps: result.gaps || [],
-      modelAnswer: question.modelAnswer || result.modelAnswer,
+      const clampedMarks = Math.max(
+        0,
+        Math.min(question.maxMarks, Math.round(result.awardedMarks))
+      );
+      const percentage = Math.round((clampedMarks / question.maxMarks) * 100);
+
+      return {
+        awardedMarks: clampedMarks,
+        percentage,
+        feedback: result.feedback,
+        strengths: result.strengths || [],
+        gaps: result.gaps || [],
+        modelAnswer:
+          question.modelAnswer ||
+          result.modelAnswer ||
+          question.expectedKeyPoints.join(" "),
+      };
     });
   } catch (error) {
     console.error("grade-answer error:", error);

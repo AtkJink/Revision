@@ -1,6 +1,13 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -24,6 +31,14 @@ import {
 import { WrittenQuestionCard } from "@/components/WrittenQuestionCard";
 import { TerminologyView } from "@/components/TerminologyView";
 import { ExamPracticeView } from "@/components/ExamPracticeView";
+import {
+  CourseProvisioner,
+  getCourseReadiness,
+} from "@/components/CourseProvisioner";
+import {
+  BackgroundMarkingTray,
+  QueuedGradingJob,
+} from "@/components/BackgroundMarkingTray";
 import {
   ArrowLeft,
   BookA,
@@ -56,8 +71,7 @@ const VALID_TABS: Tab[] = [
   "history",
 ];
 
-// Keep up to 10 unanswered questions (2 sub-topics) buffered ahead while answering
-const PREFETCH_BUFFER_QUESTIONS = 10;
+const PREFETCH_BUFFER_QUESTIONS = 8;
 
 export default function LearnerSetPage() {
   return (
@@ -84,6 +98,10 @@ function LearnerSetContent() {
     string | null
   >(null);
 
+  // Full-course sequential preloader panel state
+  const [showProvisioner, setShowProvisioner] = useState(false);
+  const [autoStartProvisioner, setAutoStartProvisioner] = useState(false);
+
   // Foreground & background chunked generation states
   const [generatingDiagnostic, setGeneratingDiagnostic] = useState(false);
   const [pausingDiagnostic, setPausingDiagnostic] = useState(false);
@@ -94,8 +112,12 @@ function LearnerSetContent() {
   const [showDiagnosticQuizRunner, setShowDiagnosticQuizRunner] =
     useState(false);
 
+  // Sequential Background Marking Queue + Inline Grading Lock
+  const [isInlineGrading, setIsInlineGrading] = useState(false);
+  const [gradingJobs, setGradingJobs] = useState<QueuedGradingJob[]>([]);
+  const gradingWorkerBusyRef = useRef(false);
+
   // Non-clashing background prefetch lock
-  const [isGradingAnswer, setIsGradingAnswer] = useState(false);
   const [backgroundPrefetchingSub, setBackgroundPrefetchingSub] = useState<
     string | null
   >(null);
@@ -113,6 +135,8 @@ function LearnerSetContent() {
 
   useEffect(() => {
     const requestedTab = searchParams?.get("tab") as Tab | null;
+    const shouldProvision = searchParams?.get("provision") === "1";
+
     const frame = requestAnimationFrame(() => {
       if (params?.id) {
         const loaded = getLearnerSetById(params.id);
@@ -123,6 +147,13 @@ function LearnerSetContent() {
         ) {
           setShowDiagnosticQuizRunner(true);
         }
+        if (loaded && !getCourseReadiness(loaded).isFullyLoaded) {
+          setShowProvisioner(true);
+        }
+      }
+      if (shouldProvision) {
+        setShowProvisioner(true);
+        setAutoStartProvisioner(true);
       }
       if (requestedTab && VALID_TABS.includes(requestedTab)) {
         setActiveTab(requestedTab);
@@ -144,7 +175,157 @@ function LearnerSetContent() {
     []
   );
 
+  const handleAttemptGraded = useCallback(
+    (attempt: QuestionAttempt) => {
+      updateSetFunctional((prev) => ({
+        ...prev,
+        attempts: [attempt, ...prev.attempts],
+        topics: prev.topics.map((t) => ({
+          ...t,
+          subTopics: t.subTopics.map((s) => {
+            if (s.id !== attempt.subTopicId) return s;
+            const nextMastery = computeMasteryAfterAttempt(
+              s,
+              attempt.percentage,
+              attempt.maxMarks,
+              attempt.mode === "diagnostic" ? "diagnostic" : "revision"
+            );
+            return {
+              ...s,
+              mastery: nextMastery,
+              userFlaggedWeak:
+                nextMastery === "mastered" ? false : s.userFlaggedWeak,
+              scoreHistory: [...s.scoreHistory, attempt.percentage],
+              lastPracticedAt: attempt.createdAt,
+            };
+          }),
+        })),
+      }));
+    },
+    [updateSetFunctional]
+  );
+
+  // True whenever inline or background grading is active -> halts all other background generation!
+  const hasActiveGradingWork = useMemo(
+    () =>
+      isInlineGrading ||
+      gradingJobs.some((j) => j.status === "queued" || j.status === "grading"),
+    [isInlineGrading, gradingJobs]
+  );
+
+  /**
+   * Dedicated Sequential Background Grading Worker:
+   * Processes queued answers ONE at a time so requests never stack,
+   * while allowing the user to immediately continue answering the next questions!
+   */
+  useEffect(() => {
+    if (!set || gradingWorkerBusyRef.current || isInlineGrading) return;
+
+    const nextQueued = gradingJobs.find((j) => j.status === "queued");
+    if (!nextQueued) return;
+
+    gradingWorkerBusyRef.current = true;
+    const { jobId, question, userAnswer, mode } = nextQueued;
+
+    (async () => {
+      await Promise.resolve();
+      setGradingJobs((prev) =>
+        prev.map((j) => (j.jobId === jobId ? { ...j, status: "grading" } : j))
+      );
+
+      try {
+        const data = await safePostJson<{
+          awardedMarks: number;
+          percentage: number;
+          feedback: string;
+          strengths: string[];
+          gaps: string[];
+          modelAnswer: string;
+        }>(
+          "/api/grade-answer",
+          {
+            level: set.level,
+            subject: set.subject,
+            examBoard: set.examBoard,
+            question: {
+              prompt: question.prompt,
+              maxMarks: question.maxMarks,
+              expectedKeyPoints: question.expectedKeyPoints,
+              modelAnswer: question.modelAnswer,
+            },
+            userAnswer,
+          },
+          { maxRetries: 2 }
+        );
+
+        const attempt: QuestionAttempt = {
+          id: crypto.randomUUID(),
+          questionId: question.id,
+          subTopicId: question.subTopicId,
+          subTopicTitle: question.subTopicTitle,
+          mode,
+          prompt: question.prompt,
+          maxMarks: question.maxMarks,
+          userAnswer,
+          awardedMarks: data.awardedMarks,
+          percentage: data.percentage,
+          feedback: data.feedback,
+          strengths: data.strengths || [],
+          gaps: data.gaps || [],
+          modelAnswer: data.modelAnswer || question.modelAnswer || "",
+          createdAt: new Date().toISOString(),
+        };
+
+        handleAttemptGraded(attempt);
+
+        setGradingJobs((prev) =>
+          prev.map((j) =>
+            j.jobId === jobId ? { ...j, status: "done", attempt } : j
+          )
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Marking interrupted.";
+        setGradingJobs((prev) =>
+          prev.map((j) =>
+            j.jobId === jobId ? { ...j, status: "error", error: msg } : j
+          )
+        );
+      } finally {
+        gradingWorkerBusyRef.current = false;
+      }
+    })();
+  }, [gradingJobs, set, isInlineGrading, handleAttemptGraded]);
+
+  function enqueueBackgroundGrade(
+    question: Question,
+    userAnswer: string,
+    questionNumber: number,
+    mode: "diagnostic" | "revision"
+  ) {
+    const newJob: QueuedGradingJob = {
+      jobId: crypto.randomUUID(),
+      questionNumber,
+      question,
+      userAnswer,
+      mode,
+      status: "queued",
+    };
+    setGradingJobs((prev) => [...prev, newJob]);
+  }
+
+  function retryGradingJob(jobId: string) {
+    setGradingJobs((prev) =>
+      prev.map((j) =>
+        j.jobId === jobId ? { ...j, status: "queued", error: undefined } : j
+      )
+    );
+  }
+
   const progress = useMemo(() => (set ? getSetProgress(set) : null), [set]);
+  const readiness = useMemo(
+    () => (set ? getCourseReadiness(set) : null),
+    [set]
+  );
 
   const allSubTopics = useMemo(() => {
     if (!set) return [];
@@ -156,7 +337,13 @@ function LearnerSetContent() {
   const ungeneratedDiagnosticSubs = useMemo(() => {
     if (!set) return [];
     const generatedIds = new Set(set.diagnosticGeneratedSubTopicIds || []);
-    return allSubTopics.filter((s) => !generatedIds.has(s.id));
+    return allSubTopics.filter((s) => {
+      if (generatedIds.has(s.id)) return false;
+      const qCount = set.diagnosticQuestions.filter(
+        (q) => q.subTopicId === s.id
+      ).length;
+      return qCount < 5;
+    });
   }, [set, allSubTopics]);
 
   const weakSubTopics = useMemo(() => {
@@ -166,17 +353,113 @@ function LearnerSetContent() {
   }, [allSubTopics]);
 
   /**
-   * Polite, non-clashing background prefetcher:
-   * Only runs while the user is actively sitting the Initialisation Quiz,
-   * keeps a 2-sub-topic buffer ahead (so zero tokens are wasted if they stop early),
-   * and yields immediately whenever `isGradingAnswer` is true so it NEVER clashes with marking!
+   * Helper: Generates up to 5 diagnostic questions for ONE sub-topic
+   * in two tiny sub-4s micro-batches (3 core + 2 extended), saving each immediately.
+   */
+  const generateSingleSubTopicMicroBatches = useCallback(
+    async (
+      currentSet: LearnerSet,
+      sub: SubTopic & { topicTitle: string }
+    ): Promise<number> => {
+      let existing = currentSet.diagnosticQuestions.filter(
+        (q) => q.subTopicId === sub.id
+      );
+      let addedCount = 0;
+
+      if (existing.length < 3) {
+        const resA = await safePostJson<{ questions: Question[] }>(
+          "/api/generate-questions",
+          {
+            level: currentSet.level,
+            subject: currentSet.subject,
+            examBoard: currentSet.examBoard,
+            mode: "diagnostic",
+            batchPhase: "core",
+            questionsPerSubTopic: 3 - existing.length,
+            includeModelAnswer: true,
+            existingPrompts: existing.map((q) => q.prompt),
+            subTopics: [
+              {
+                id: sub.id,
+                title: sub.title,
+                topicTitle: sub.topicTitle,
+                description: sub.description,
+                keyTerms: sub.keyTerms,
+              },
+            ],
+          },
+          { maxRetries: 2 }
+        );
+
+        const qsA = resA.questions || [];
+        addedCount += qsA.length;
+        existing = [...existing, ...qsA];
+
+        updateSetFunctional((prev) => ({
+          ...prev,
+          diagnosticQuestions: [...prev.diagnosticQuestions, ...qsA],
+        }));
+      }
+
+      if (existing.length < 5) {
+        const resB = await safePostJson<{ questions: Question[] }>(
+          "/api/generate-questions",
+          {
+            level: currentSet.level,
+            subject: currentSet.subject,
+            examBoard: currentSet.examBoard,
+            mode: "diagnostic",
+            batchPhase: "extended",
+            questionsPerSubTopic: 5 - existing.length,
+            includeModelAnswer: true,
+            existingPrompts: existing.map((q) => q.prompt),
+            subTopics: [
+              {
+                id: sub.id,
+                title: sub.title,
+                topicTitle: sub.topicTitle,
+                description: sub.description,
+                keyTerms: sub.keyTerms,
+              },
+            ],
+          },
+          { maxRetries: 2 }
+        );
+
+        const qsB = resB.questions || [];
+        addedCount += qsB.length;
+
+        updateSetFunctional((prev) => ({
+          ...prev,
+          diagnosticQuestions: [...prev.diagnosticQuestions, ...qsB],
+          diagnosticGeneratedSubTopicIds: Array.from(
+            new Set([...(prev.diagnosticGeneratedSubTopicIds || []), sub.id])
+          ),
+        }));
+      } else {
+        updateSetFunctional((prev) => ({
+          ...prev,
+          diagnosticGeneratedSubTopicIds: Array.from(
+            new Set([...(prev.diagnosticGeneratedSubTopicIds || []), sub.id])
+          ),
+        }));
+      }
+
+      return addedCount;
+    },
+    [updateSetFunctional]
+  );
+
+  /**
+   * Polite background prefetcher (only needed if user didn't run "Load All" upfront):
+   * Halts completely whenever `hasActiveGradingWork` is true so grading ALWAYS gets 100% focus!
    */
   useEffect(() => {
     if (
       activeTab !== "diagnostic" ||
       !showDiagnosticQuizRunner ||
       generatingDiagnostic ||
-      isGradingAnswer ||
+      hasActiveGradingWork ||
       prefetchInFlightRef.current ||
       !set
     ) {
@@ -198,52 +481,14 @@ function LearnerSetContent() {
     const timer = setTimeout(async () => {
       setBackgroundPrefetchingSub(nextSub.title);
       try {
-        const res = await safePostJson<{ questions: Question[] }>(
-          "/api/generate-questions",
-          {
-            level: set.level,
-            subject: set.subject,
-            examBoard: set.examBoard,
-            mode: "diagnostic",
-            questionsPerSubTopic: 5,
-            subTopics: [
-              {
-                id: nextSub.id,
-                title: nextSub.title,
-                topicTitle: nextSub.topicTitle,
-                description: nextSub.description,
-                keyTerms: nextSub.keyTerms,
-                mastery: nextSub.mastery,
-              },
-            ],
-          },
-          { maxRetries: 2 }
-        );
-
-        const newQuestions = res.questions || [];
-        updateSetFunctional((prev) => {
-          if ((prev.diagnosticGeneratedSubTopicIds || []).includes(nextSub.id)) {
-            return prev;
-          }
-          return {
-            ...prev,
-            diagnosticQuestions: [
-              ...prev.diagnosticQuestions,
-              ...newQuestions,
-            ],
-            diagnosticGeneratedSubTopicIds: [
-              ...(prev.diagnosticGeneratedSubTopicIds || []),
-              nextSub.id,
-            ],
-          };
-        });
+        await generateSingleSubTopicMicroBatches(set, nextSub);
       } catch {
-        // Silent in background; foreground or next cycle will handle if needed
+        // Handled cleanly on next cycle or foreground
       } finally {
         prefetchInFlightRef.current = false;
         setBackgroundPrefetchingSub(null);
       }
-    }, 300);
+    }, 350);
 
     return () => {
       clearTimeout(timer);
@@ -252,10 +497,10 @@ function LearnerSetContent() {
     activeTab,
     showDiagnosticQuizRunner,
     generatingDiagnostic,
-    isGradingAnswer,
+    hasActiveGradingWork,
     set,
     ungeneratedDiagnosticSubs,
-    updateSetFunctional,
+    generateSingleSubTopicMicroBatches,
   ]);
 
   function toggleFlagWeak(topicId: string, subTopicId: string) {
@@ -323,12 +568,12 @@ function LearnerSetContent() {
     pauseDiagnosticRef.current = false;
     setError(null);
 
-    const generatedAlready = new Set(set.diagnosticGeneratedSubTopicIds || []);
+    const ungenIds = new Set(ungeneratedDiagnosticSubs.map((u) => u.id));
     const matrix: ActivityMatrixItem[] = allSubTopics.map((s) => ({
       id: s.id,
       label: s.title,
-      status: generatedAlready.has(s.id) ? "done" : "pending",
-      meta: generatedAlready.has(s.id) ? "Saved" : undefined,
+      status: !ungenIds.has(s.id) ? "done" : "pending",
+      meta: !ungenIds.has(s.id) ? "Ready" : undefined,
     }));
     setDiagnosticMatrix(matrix);
 
@@ -340,67 +585,12 @@ function LearnerSetContent() {
       );
 
       try {
-        const res = await safePostJson<{ questions: Question[] }>(
-          "/api/generate-questions",
-          {
-            level: set.level,
-            subject: set.subject,
-            examBoard: set.examBoard,
-            mode: "diagnostic",
-            questionsPerSubTopic: 5,
-            subTopics: [
-              {
-                id: sub.id,
-                title: sub.title,
-                topicTitle: sub.topicTitle,
-                description: sub.description,
-                keyTerms: sub.keyTerms,
-                mastery: sub.mastery,
-              },
-            ],
-          },
-          {
-            maxRetries: 2,
-            onRetry: (attempt) => {
-              setDiagnosticMatrix((prev) =>
-                prev.map((m) =>
-                  m.id === sub.id
-                    ? { ...m, meta: `Retry ${attempt}/2` }
-                    : m
-                )
-              );
-            },
-          }
-        );
-
-        const newQuestions = res.questions || [];
-
-        updateSetFunctional((prev) => {
-          if ((prev.diagnosticGeneratedSubTopicIds || []).includes(sub.id)) {
-            return prev;
-          }
-          return {
-            ...prev,
-            diagnosticQuestions: [
-              ...prev.diagnosticQuestions,
-              ...newQuestions,
-            ],
-            diagnosticGeneratedSubTopicIds: [
-              ...(prev.diagnosticGeneratedSubTopicIds || []),
-              sub.id,
-            ],
-            diagnosticCompleted: false,
-          };
-        });
+        const added = await generateSingleSubTopicMicroBatches(set, sub);
 
         setDiagnosticMatrix((prev) =>
           prev.map((m) =>
             m.id === sub.id
-              ? {
-                  ...m,
-                  status: "done",
-                  meta: `+${newQuestions.length} Qs`,
-                }
+              ? { ...m, status: "done", meta: `+${added} Qs` }
               : m
           )
         );
@@ -416,7 +606,7 @@ function LearnerSetContent() {
         setError(
           err instanceof Error
             ? err.message
-            : "Paused due to an error on this chunk. All previously generated questions remain saved!"
+            : "Paused on this chunk. All generated questions remain saved!"
         );
         break;
       }
@@ -441,6 +631,7 @@ function LearnerSetContent() {
       diagnosticIndex: 0,
       diagnosticCompleted: false,
     }));
+    setGradingJobs([]);
     setShowDiagnosticQuizRunner(false);
   }
 
@@ -484,6 +675,7 @@ function LearnerSetContent() {
             subject: set.subject,
             examBoard: set.examBoard,
             mode: "revision",
+            includeModelAnswer: true,
             questionsPerSubTopic: specificSubTopic ? 2 : 1,
             subTopics: [
               {
@@ -492,7 +684,6 @@ function LearnerSetContent() {
                 topicTitle: sub.topicTitle,
                 description: sub.description,
                 keyTerms: sub.keyTerms,
-                mastery: sub.mastery,
               },
             ],
           },
@@ -529,33 +720,6 @@ function LearnerSetContent() {
     setLoadingRevision(false);
   }
 
-  function handleAttemptGraded(attempt: QuestionAttempt) {
-    updateSetFunctional((prev) => ({
-      ...prev,
-      attempts: [attempt, ...prev.attempts],
-      topics: prev.topics.map((t) => ({
-        ...t,
-        subTopics: t.subTopics.map((s) => {
-          if (s.id !== attempt.subTopicId) return s;
-          const nextMastery = computeMasteryAfterAttempt(
-            s,
-            attempt.percentage,
-            attempt.maxMarks,
-            attempt.mode === "diagnostic" ? "diagnostic" : "revision"
-          );
-          return {
-            ...s,
-            mastery: nextMastery,
-            userFlaggedWeak:
-              nextMastery === "mastered" ? false : s.userFlaggedWeak,
-            scoreHistory: [...s.scoreHistory, attempt.percentage],
-            lastPracticedAt: attempt.createdAt,
-          };
-        }),
-      })),
-    }));
-  }
-
   function handleDiagnosticNext() {
     if (!set) return;
     const nextIdx = set.diagnosticIndex + 1;
@@ -570,7 +734,6 @@ function LearnerSetContent() {
 
     if (reachedEndOfGenerated) {
       if (!allSubsGenerated) {
-        // User caught up with background buffer; generate the very next sub-topic right away
         generateDiagnosticChunks(1, true);
       } else {
         setShowDiagnosticQuizRunner(false);
@@ -596,7 +759,7 @@ function LearnerSetContent() {
     );
   }
 
-  if (!set || !progress) {
+  if (!set || !progress || !readiness) {
     return (
       <div className="min-h-screen p-12 text-center">
         <p className="text-lg font-bold text-zinc-100">Learner set not found</p>
@@ -617,8 +780,10 @@ function LearnerSetContent() {
   );
   const generatedSubCount =
     allSubTopics.length - ungeneratedDiagnosticSubs.length;
-  const estimatedTotalQuestions =
-    set.diagnosticQuestions.length + ungeneratedDiagnosticSubs.length * 5;
+  const estimatedTotalQuestions = Math.max(
+    set.diagnosticQuestions.length,
+    generatedSubCount * 5 + ungeneratedDiagnosticSubs.length * 5
+  );
 
   return (
     <div className="min-h-screen">
@@ -634,6 +799,16 @@ function LearnerSetContent() {
               All Learner Sets
             </Link>
             <div className="flex flex-wrap items-center gap-2 text-xs">
+              {!readiness.isFullyLoaded && !showProvisioner && (
+                <button
+                  type="button"
+                  onClick={() => setShowProvisioner(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 font-semibold text-indigo-300 hover:bg-indigo-500/25"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Load All Material
+                </button>
+              )}
               <span className="rounded-full border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-0.5 font-semibold text-indigo-300">
                 {set.level}
               </span>
@@ -726,9 +901,31 @@ function LearnerSetContent() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-8">
+      <main className="mx-auto max-w-6xl px-6 py-8 space-y-6">
+        {/* Full-Course Sequential Provisioner ("Load All" button / panel) */}
+        {showProvisioner && (
+          <CourseProvisioner
+            set={set}
+            autoStart={autoStartProvisioner}
+            isBusyGrading={hasActiveGradingWork}
+            onUpdateSet={updateSetFunctional}
+            onClose={() => {
+              setShowProvisioner(false);
+              setAutoStartProvisioner(false);
+            }}
+          />
+        )}
+
+        {/* Background Examiner Queue Tray (visible whenever answers are queued/marked in session) */}
+        {gradingJobs.length > 0 && (
+          <BackgroundMarkingTray
+            jobs={gradingJobs}
+            onRetryJob={retryGradingJob}
+          />
+        )}
+
         {error && (
-          <div className="mb-6 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
             {error}
           </div>
         )}
@@ -737,27 +934,30 @@ function LearnerSetContent() {
         {activeTab === "checklist" && (
           <div className="space-y-6">
             {!set.diagnosticCompleted && (
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/50 to-violet-950/30 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-zinc-800 bg-zinc-900/80 p-6">
                 <div>
                   <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-semibold text-indigo-300">
-                    Diagnostic Foundation
+                    Initialisation Diagnostic
                   </span>
                   <h2 className="mt-2 text-lg font-bold text-zinc-100">
                     {set.diagnosticQuestions.length === 0
-                      ? "Start Your Deep Initialisation Quiz"
-                      : `Continue Initialisation Quiz (${set.diagnosticIndex} answered)`}
+                      ? "Ready to Map Your Strengths & Weak Spots"
+                      : `Initialisation Quiz: ${set.diagnosticIndex} Answered • ${set.diagnosticQuestions.length} Ready`}
                   </h2>
-                  <p className="mt-1 max-w-2xl text-sm text-zinc-300/90">
-                    Generates ~5 varied-mark written questions per sub-topic
-                    just-in-time while you answer—pausing automatically whenever
-                    your answer is being marked.
+                  <p className="mt-1 max-w-2xl text-xs text-zinc-400">
+                    Tip: Use &ldquo;Load All Now&rdquo; above to preload every
+                    question, model answer, and glossary term upfront so your
+                    whole study session runs with zero loading waits.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     setActiveTab("diagnostic");
-                    if (readyUnansweredCount === 0 && ungeneratedDiagnosticSubs.length > 0) {
+                    if (
+                      readyUnansweredCount === 0 &&
+                      ungeneratedDiagnosticSubs.length > 0
+                    ) {
                       generateDiagnosticChunks(1, true);
                     } else if (readyUnansweredCount > 0) {
                       setShowDiagnosticQuizRunner(true);
@@ -766,9 +966,7 @@ function LearnerSetContent() {
                   className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500"
                 >
                   <Play className="h-4 w-4" />
-                  {set.diagnosticQuestions.length === 0
-                    ? "Start Quiz Immediately"
-                    : "Resume Quiz"}
+                  {set.diagnosticIndex === 0 ? "Start Quiz" : "Resume Quiz"}
                 </button>
               </div>
             )}
@@ -862,7 +1060,8 @@ function LearnerSetContent() {
                             className="inline-flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-violet-300 hover:border-violet-500/40"
                           >
                             <BookA className="h-3.5 w-3.5" />
-                            Terms ({sub.terms?.length || sub.keyTerms?.length || 0})
+                            Terms (
+                            {sub.terms?.length || sub.keyTerms?.length || 0})
                           </button>
 
                           <button
@@ -918,17 +1117,17 @@ function LearnerSetContent() {
           </div>
         )}
 
-        {/* TAB 2: CHUNKED + BACKGROUND-PREFETCHED INITIALISATION QUIZ */}
+        {/* TAB 2: INITIALISATION QUIZ */}
         {activeTab === "diagnostic" && (
           <div className="space-y-6">
             {generatingDiagnostic ? (
               <AiActivityVisualizer
-                title="Preparing Initialisation Quiz Chunk"
-                subtitle="Generating 5 varied-mark written questions per sub-topic with automatic retry resilience."
+                title="Preparing Initialisation Quiz Micro-Chunks"
+                subtitle="Generating 3 core + 2 applied questions (+ model answers) per sub-topic sequentially."
                 stages={[
-                  "Selecting sub-topic scope & terminology...",
-                  "Writing 5 multi-angle questions (2 to 6 marks)...",
-                  "Saving chunk safely to browser storage...",
+                  "Running tiny sub-4s micro-batches to prevent server timeouts...",
+                  "Preloading concise model answers for rapid background marking...",
+                  "Saving every micro-chunk immediately to browser storage...",
                 ]}
                 matrixItems={diagnosticMatrix}
                 isPausing={pausingDiagnostic}
@@ -946,12 +1145,13 @@ function LearnerSetContent() {
                     </span>
                     <span>•</span>
                     <span>
-                      {generatedSubCount}/{allSubTopics.length} sub-topics ready
+                      {generatedSubCount}/{allSubTopics.length} sub-topics
+                      loaded ({set.diagnosticQuestions.length} Qs)
                     </span>
-                    {backgroundPrefetchingSub && !isGradingAnswer && (
+                    {backgroundPrefetchingSub && !hasActiveGradingWork && (
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] text-indigo-300">
                         <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 animate-ping" />
-                        Quietly preparing &ldquo;{backgroundPrefetchingSub}&rdquo;...
+                        Prefetching &ldquo;{backgroundPrefetchingSub}&rdquo;...
                       </span>
                     )}
                   </div>
@@ -974,7 +1174,10 @@ function LearnerSetContent() {
                   subject={set.subject}
                   examBoard={set.examBoard}
                   mode="diagnostic"
-                  onGradingChange={setIsGradingAnswer}
+                  onGradingChange={setIsInlineGrading}
+                  onQueueBackgroundGrade={(q, ans, qNum) =>
+                    enqueueBackgroundGrade(q, ans, qNum, "diagnostic")
+                  }
                   onGraded={handleAttemptGraded}
                   onNext={handleDiagnosticNext}
                   isLast={
@@ -991,9 +1194,9 @@ function LearnerSetContent() {
                   Initialisation Quiz Complete
                 </h2>
                 <p className="mx-auto mt-2 max-w-lg text-sm text-zinc-400">
-                  You completed all {set.diagnosticQuestions.length} diagnostic
-                  questions across {allSubTopics.length} sub-topics. Your weak
-                  spots and strong areas are now mapped.
+                  {hasActiveGradingWork
+                    ? "Your final answers are finishing marking in the Background Examiner Queue above—your checklist mastery updates automatically as each grade lands!"
+                    : `All ${set.diagnosticQuestions.length} diagnostic questions across ${allSubTopics.length} sub-topics are complete and marked.`}
                 </p>
                 <div className="mt-7 flex flex-wrap justify-center gap-3">
                   <button
@@ -1028,17 +1231,20 @@ function LearnerSetContent() {
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-0.5 text-xs font-semibold text-indigo-300">
-                      <Layers className="h-3.5 w-3.5" /> Just-in-Time Chunked
-                      Diagnostic (~5 Qs / Sub-Topic)
+                      <Layers className="h-3.5 w-3.5" /> Micro-Chunked Diagnostic
+                      (~5 Qs + Model Answers / Sub-Topic)
                     </div>
                     <h2 className="mt-2 text-2xl font-bold text-zinc-100">
                       Initialisation Quiz
                     </h2>
                     <p className="mt-1 max-w-2xl text-sm leading-relaxed text-zinc-400">
-                      Start in seconds: Sub-topic 1 generates immediately (~3s)
-                      so you can begin answering right away, while upcoming
-                      sub-topics quietly prefetch in the background (pausing
-                      automatically whenever your answer is being marked).
+                      Preload everything upfront via{" "}
+                      <span className="text-zinc-200 font-medium">
+                        Load All
+                      </span>{" "}
+                      for instant zero-wait answering, or start right away while
+                      answers mark in the background so you never wait between
+                      questions.
                     </p>
                   </div>
 
@@ -1058,8 +1264,8 @@ function LearnerSetContent() {
                 <div className="mt-6">
                   <div className="mb-2.5 flex items-center justify-between text-xs text-zinc-400">
                     <span className="font-semibold uppercase tracking-wider">
-                      Sub-Topic Chunks ({generatedSubCount} /{" "}
-                      {allSubTopics.length} Ready)
+                      Sub-Topic Packs ({generatedSubCount} /{" "}
+                      {allSubTopics.length} Loaded)
                     </span>
                     <span className="font-mono">
                       {set.diagnosticQuestions.length} Questions Saved •{" "}
@@ -1069,18 +1275,22 @@ function LearnerSetContent() {
 
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {allSubTopics.map((s) => {
-                      const isBuilt = (
-                        set.diagnosticGeneratedSubTopicIds || []
-                      ).includes(s.id);
                       const qCount = set.diagnosticQuestions.filter(
                         (q) => q.subTopicId === s.id
                       ).length;
+                      const isBuilt =
+                        qCount >= 5 ||
+                        (set.diagnosticGeneratedSubTopicIds || []).includes(
+                          s.id
+                        );
                       return (
                         <div
                           key={s.id}
                           className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                             isBuilt
                               ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                              : qCount > 0
+                              ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
                               : "border-zinc-800 bg-zinc-950/60 text-zinc-400"
                           }`}
                         >
@@ -1088,7 +1298,11 @@ function LearnerSetContent() {
                             {s.title}
                           </span>
                           <span className="shrink-0 font-mono text-[11px]">
-                            {isBuilt ? `✓ ${qCount} Qs` : "On-demand"}
+                            {isBuilt
+                              ? `✓ ${qCount} Qs`
+                              : qCount > 0
+                              ? `${qCount}/5 Qs`
+                              : "Pending"}
                           </span>
                         </div>
                       );
@@ -1105,7 +1319,9 @@ function LearnerSetContent() {
                       className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500"
                     >
                       <Play className="h-4 w-4" />
-                      Resume Answering ({readyUnansweredCount} buffered, auto-prefetches more)
+                      {set.diagnosticIndex === 0
+                        ? `Start Answering (${readyUnansweredCount} Qs Ready)`
+                        : `Resume Answering (${readyUnansweredCount} Ready)`}
                     </button>
                   ) : (
                     ungeneratedDiagnosticSubs.length > 0 && (
@@ -1115,7 +1331,7 @@ function LearnerSetContent() {
                         className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500"
                       >
                         <Play className="h-4 w-4" />
-                        Start Quiz Immediately (Prefetches as you go)
+                        Start Quiz Immediately
                       </button>
                     )
                   )}
@@ -1127,8 +1343,8 @@ function LearnerSetContent() {
                       className="inline-flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-3 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
                     >
                       <Sparkles className="h-4 w-4" />
-                      Pre-Generate All Remaining ({ungeneratedDiagnosticSubs.length}{" "}
-                      sub-topics)
+                      Load All Remaining Quiz Questions (
+                      {ungeneratedDiagnosticSubs.length} sub-topics)
                     </button>
                   )}
                 </div>
@@ -1157,7 +1373,7 @@ function LearnerSetContent() {
                 stages={[
                   "Analysing your past gaps & flagged weak areas...",
                   "Writing multi-mark conceptual & applied questions...",
-                  "Building examiner mark schemes...",
+                  "Preloading examiner mark schemes & model answers...",
                 ]}
                 matrixItems={revisionMatrix}
               />
@@ -1171,6 +1387,10 @@ function LearnerSetContent() {
                 subject={set.subject}
                 examBoard={set.examBoard}
                 mode="revision"
+                onGradingChange={setIsInlineGrading}
+                onQueueBackgroundGrade={(q, ans, qNum) =>
+                  enqueueBackgroundGrade(q, ans, qNum, "revision")
+                }
                 onGraded={handleAttemptGraded}
                 onNext={handleRevisionNext}
                 isLast={revisionIndex + 1 >= revisionQuestions.length}
@@ -1184,8 +1404,8 @@ function LearnerSetContent() {
                     </h2>
                     <p className="mt-1 max-w-2xl text-sm text-zinc-400">
                       Prioritizes sub-topics you flagged as struggling and areas
-                      with lower scores. Score 80%+ twice in a row (or 85%+ on a
-                      5+ mark question) to tick off a sub-topic as Mastered.
+                      with lower scores. Answers mark in the background when you
+                      click Submit &amp; Next so you stay in flow.
                     </p>
                   </div>
 

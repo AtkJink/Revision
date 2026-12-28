@@ -21,56 +21,71 @@ interface GeneratedQuestionsResponse {
     maxMarks: number;
     difficulty: "foundation" | "intermediate" | "extended";
     expectedKeyPoints: string[];
+    modelAnswer?: string;
   }>;
 }
 
-const QUESTIONS_SCHEMA = {
-  type: "object",
-  properties: {
-    questions: {
+function buildQuestionsSchema(includeModelAnswer: boolean) {
+  const itemProperties: Record<string, unknown> = {
+    subTopicId: { type: "string" },
+    aspect: {
+      type: "string",
+      description:
+        "Short 2-3 word angle tested (e.g. 'Core Mechanism', 'Applied Context', 'Synthesis').",
+    },
+    prompt: {
+      type: "string",
+      description:
+        "Clear written-answer exam question. NEVER multiple choice.",
+    },
+    maxMarks: {
+      type: "integer",
+      description: "Total marks available (varied between 2 and 6).",
+    },
+    difficulty: {
+      type: "string",
+      enum: ["foundation", "intermediate", "extended"],
+    },
+    expectedKeyPoints: {
       type: "array",
-      items: {
-        type: "object",
-        properties: {
-          subTopicId: { type: "string" },
-          aspect: {
-            type: "string",
-            description:
-              "Short 2-3 word angle tested (e.g. 'Core Mechanism', 'Applied Context', 'Comparison').",
-          },
-          prompt: {
-            type: "string",
-            description:
-              "Clear written-answer exam question. NEVER multiple choice.",
-          },
-          maxMarks: {
-            type: "integer",
-            description: "Total marks available (varied between 2 and 6).",
-          },
-          difficulty: {
-            type: "string",
-            enum: ["foundation", "intermediate", "extended"],
-          },
-          expectedKeyPoints: {
-            type: "array",
-            items: { type: "string" },
-            description:
-              "Concise mark-scheme bullet points required for full marks (length matches maxMarks).",
-          },
+      items: { type: "string" },
+      description:
+        "Concise mark-scheme bullet points required for full marks (length matches maxMarks).",
+    },
+  };
+
+  const required = [
+    "subTopicId",
+    "aspect",
+    "prompt",
+    "maxMarks",
+    "difficulty",
+    "expectedKeyPoints",
+  ];
+
+  if (includeModelAnswer) {
+    itemProperties.modelAnswer = {
+      type: "string",
+      description: "Concise full-marks model answer (2-4 sentences).",
+    };
+    required.push("modelAnswer");
+  }
+
+  return {
+    type: "object",
+    properties: {
+      questions: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: itemProperties,
+          required,
         },
-        required: [
-          "subTopicId",
-          "aspect",
-          "prompt",
-          "maxMarks",
-          "difficulty",
-          "expectedKeyPoints",
-        ],
       },
     },
-  },
-  required: ["questions"],
-};
+    required: ["questions"],
+  };
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -82,6 +97,10 @@ export async function POST(req: NextRequest) {
       mode,
       subTopics,
       questionsPerSubTopic,
+      batchPhase,
+      existingPrompts,
+      includeModelAnswer = true,
+      preferFastModel = false,
     } = body as {
       level?: string;
       subject?: string;
@@ -89,6 +108,10 @@ export async function POST(req: NextRequest) {
       mode?: "diagnostic" | "revision";
       subTopics?: SubTopicInput[];
       questionsPerSubTopic?: number;
+      batchPhase?: "core" | "extended";
+      existingPrompts?: string[];
+      includeModelAnswer?: boolean;
+      preferFastModel?: boolean;
     };
 
     if (!subTopics || subTopics.length === 0) {
@@ -99,9 +122,11 @@ export async function POST(req: NextRequest) {
     }
 
     const isDiagnostic = mode === "diagnostic";
-    const countPerSub = isDiagnostic
-      ? Math.max(3, Math.min(6, questionsPerSubTopic ?? 5))
-      : Math.max(1, Math.min(3, questionsPerSubTopic ?? 1));
+    // Micro-cap at max 3 questions per request so every request finishes in ~2-4s
+    const countPerSub = Math.max(
+      1,
+      Math.min(3, questionsPerSubTopic ?? (isDiagnostic ? 3 : 1))
+    );
 
     const subTopicList = subTopics
       .map(
@@ -112,44 +137,62 @@ export async function POST(req: NextRequest) {
       )
       .join("\n");
 
+    const phaseGuide =
+      batchPhase === "core"
+        ? "Focus these questions on foundational concepts, core mechanisms/processes, and accurate use of terminology (marks varied across 2, 3, and 4 marks)."
+        : batchPhase === "extended"
+        ? "Focus these questions on applied scenarios, cause-effect comparison, and deeper multi-point synthesis (marks varied across 4, 5, and 6 marks)."
+        : "Vary the aspects tested and total marks (2 to 6 marks).";
+
     const prompt = `Write closed-book written-answer exam questions for ${examBoard || ""} ${level || ""} ${subject || ""}.
 
-Mode: ${
-      isDiagnostic
-        ? `Initialisation Diagnostic — write EXACTLY ${countPerSub} distinct written questions per sub-topic below covering different aspects (mechanism, explanation, terminology in context, comparison, synthesis) with VARYING marks (e.g. 2, 3, 4, 5, 6 marks).`
-        : `Targeted Revision — write ${countPerSub} deeper written question(s) per sub-topic worth 4 to 6 marks requiring active application of terminology and reasoning.`
+Task: Write EXACTLY ${countPerSub} distinct written question(s) per sub-topic below. ${
+      isDiagnostic ? phaseGuide : "Target 4 to 6 marks requiring active application of terminology."
     }
+${
+  existingPrompts?.length
+    ? `\nDo NOT repeat or overlap with these already-created questions:\n${existingPrompts
+        .map((p) => `- ${p}`)
+        .join("\n")}`
+    : ""
+}
 
 Sub-topic(s):
 ${subTopicList}
 
 Rules:
 1. NEVER use multiple choice or true/false.
-2. Require full written explanations applying concepts and terminology (not bare 1-word definitions).
-3. Keep each \`expectedKeyPoints\` item concise (1 short sentence per mark).`;
+2. Require written explanations applying concepts and terminology.
+3. Keep \`expectedKeyPoints\` concise (1 short bullet per mark).`;
+
+    const modelToUse = preferFastModel
+      ? "gemini-3.5-flash-lite"
+      : "gemini-helium";
 
     return streamJsonResponse(async () => {
       const result = await generateStructuredJson<GeneratedQuestionsResponse>(
         prompt,
-        QUESTIONS_SCHEMA,
-        "low",
-        "gemini-helium"
+        buildQuestionsSchema(includeModelAnswer),
+        "minimal",
+        modelToUse
       );
 
       const subTopicMap = new Map(subTopics.map((s) => [s.id, s]));
-      const enriched = result.questions.map((q) => {
+      const enriched = (result.questions || []).map((q) => {
         const matched = subTopicMap.get(q.subTopicId) ?? subTopics[0];
         return {
           id: crypto.randomUUID(),
           subTopicId: matched.id,
           subTopicTitle: matched.title,
           topicTitle: matched.topicTitle,
-          aspect: q.aspect || "Core Concept",
+          aspect: q.aspect || (batchPhase === "extended" ? "Applied Synthesis" : "Core Mechanism"),
           prompt: q.prompt,
           maxMarks: Math.max(1, Math.min(10, q.maxMarks || 3)),
           difficulty:
-            q.difficulty || (isDiagnostic ? "intermediate" : "extended"),
+            q.difficulty ||
+            (batchPhase === "extended" ? "extended" : "intermediate"),
           expectedKeyPoints: q.expectedKeyPoints || [],
+          modelAnswer: q.modelAnswer,
         };
       });
 

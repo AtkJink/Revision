@@ -11,6 +11,7 @@ import {
   ArrowRight,
   Lock,
   Layers,
+  FastForward,
 } from "lucide-react";
 
 interface GradeAnswerResult {
@@ -32,6 +33,11 @@ interface WrittenQuestionCardProps {
   mode: "diagnostic" | "revision";
   onGraded: (attempt: QuestionAttempt) => void;
   onNext: () => void;
+  onQueueBackgroundGrade?: (
+    question: Question,
+    userAnswer: string,
+    questionNumber: number
+  ) => void;
   onGradingChange?: (isGrading: boolean) => void;
   isLast: boolean;
 }
@@ -46,6 +52,7 @@ export function WrittenQuestionCard({
   mode,
   onGraded,
   onNext,
+  onQueueBackgroundGrade,
   onGradingChange,
   isLast,
 }: WrittenQuestionCardProps) {
@@ -54,7 +61,13 @@ export function WrittenQuestionCard({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<QuestionAttempt | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleBackgroundSubmitAndAdvance() {
+    if (!answer.trim() || submitting || !onQueueBackgroundGrade) return;
+    onQueueBackgroundGrade(question, answer.trim(), questionNumber);
+    onNext();
+  }
+
+  async function handleInlineSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!answer.trim() || submitting) return;
 
@@ -142,7 +155,7 @@ export function WrittenQuestionCard({
       </h3>
 
       {!result ? (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleInlineSubmit} className="space-y-4">
           <div>
             <label
               htmlFor="written-answer"
@@ -155,7 +168,15 @@ export function WrittenQuestionCard({
               rows={7}
               value={answer}
               onChange={(e) => setAnswer(e.target.value)}
-              placeholder={`Write a complete ${question.maxMarks}-mark response using accurate terminology. No hints are available until after you submit...`}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  if (onQueueBackgroundGrade) {
+                    handleBackgroundSubmitAndAdvance();
+                  }
+                }
+              }}
+              placeholder={`Write a complete ${question.maxMarks}-mark response using accurate terminology...`}
               className="w-full rounded-2xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60"
               disabled={submitting}
             />
@@ -166,9 +187,8 @@ export function WrittenQuestionCard({
               compact
               title="Examiner Marking Your Answer"
               stages={[
-                "Reading your written explanation...",
-                `Checking against ${question.maxMarks}-mark rubric & terminology...`,
-                "Compiling strengths, missed points, and model comparison...",
+                "Checking against mark scheme & terminology...",
+                "Compiling strengths & missed points...",
               ]}
             />
           )}
@@ -181,16 +201,43 @@ export function WrittenQuestionCard({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <p className="text-xs text-zinc-500">
-              Mark scheme, terminology critique & model answer unlock on submit.
+              {onQueueBackgroundGrade
+                ? "Tip: Submit & Next marks in the background (Ctrl+Enter) so you never wait."
+                : "Mark scheme & feedback unlock after submission."}
             </p>
-            <button
-              type="submit"
-              disabled={!answer.trim() || submitting}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Send className="h-4 w-4" />
-              {submitting ? "Marking..." : "Submit Answer"}
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={!answer.trim() || submitting}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  onQueueBackgroundGrade
+                    ? "border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                    : "bg-indigo-600 text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500 text-sm px-5"
+                }`}
+              >
+                <Send className="h-3.5 w-3.5" />
+                {submitting
+                  ? "Marking..."
+                  : onQueueBackgroundGrade
+                  ? "Submit & Wait for Feedback"
+                  : "Submit Answer"}
+              </button>
+
+              {onQueueBackgroundGrade && (
+                <button
+                  type="button"
+                  disabled={!answer.trim() || submitting}
+                  onClick={handleBackgroundSubmitAndAdvance}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <FastForward className="h-4 w-4" />
+                  {isLast
+                    ? "Submit & Finish"
+                    : "Submit & Next Question"}
+                </button>
+              )}
+            </div>
           </div>
         </form>
       ) : (

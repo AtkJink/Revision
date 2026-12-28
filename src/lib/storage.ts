@@ -55,6 +55,9 @@ function normalizeLearnerSet(raw: Partial<LearnerSet>): LearnerSet {
       typeof raw.diagnosticIndex === "number" ? raw.diagnosticIndex : 0,
     attempts: Array.isArray(raw.attempts) ? raw.attempts : [],
     examAttempts: Array.isArray(raw.examAttempts) ? raw.examAttempts : [],
+    preloadedExamScenarios: Array.isArray(raw.preloadedExamScenarios)
+      ? raw.preloadedExamScenarios
+      : [],
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString(),
   };

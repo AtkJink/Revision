@@ -249,7 +249,7 @@ export default function NewLearnerSetPage() {
     );
   }
 
-  function handleSaveSet() {
+  function handleSaveSet(autoLoadAll = false) {
     if (!draftTopics || draftTopics.length === 0) return;
 
     const now = new Date().toISOString();
@@ -268,12 +268,15 @@ export default function NewLearnerSetPage() {
       diagnosticIndex: 0,
       attempts: [],
       examAttempts: [],
+      preloadedExamScenarios: [],
       createdAt: now,
       updatedAt: now,
     };
 
     upsertLearnerSet(newSet);
-    router.push(`/sets/${newSet.id}`);
+    router.push(
+      autoLoadAll ? `/sets/${newSet.id}?provision=1` : `/sets/${newSet.id}`
+    );
   }
 
   return (
@@ -427,21 +430,29 @@ export default function NewLearnerSetPage() {
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2 text-lg font-bold text-zinc-100 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => setDraftTopics(null)}
-                    className="rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-700"
+                    className="rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
                   >
                     Edit Inputs
                   </button>
                   <button
                     type="button"
-                    onClick={handleSaveSet}
-                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 hover:bg-indigo-500"
+                    onClick={() => handleSaveSet(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
                   >
                     <Check className="h-4 w-4" />
-                    Save Learner Set
+                    Save Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveSet(true)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:bg-indigo-500"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    Save & Load All Material
                   </button>
                 </div>
               </div>
