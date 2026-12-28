@@ -22,7 +22,11 @@ export interface StoredAccountRecord {
 
 export type StorageBackendKind = "vercel-blob" | "upstash-redis" | "local-file" | "unconfigured";
 
-function findBlobConfig(): { token?: string; hasOidcStore?: boolean } | null {
+function findBlobConfig(): {
+  token?: string;
+  storeId?: string;
+  hasOidcStore?: boolean;
+} | null {
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     return { token: process.env.BLOB_READ_WRITE_TOKEN };
   }
@@ -32,8 +36,14 @@ function findBlobConfig(): { token?: string; hasOidcStore?: boolean } | null {
   if (prefixedTokenKey) {
     return { token: process.env[prefixedTokenKey] };
   }
-  if (process.env.BLOB_STORE_ID && process.env.VERCEL_OIDC_TOKEN) {
-    return { hasOidcStore: true };
+  if (process.env.BLOB_STORE_ID) {
+    return { storeId: process.env.BLOB_STORE_ID, hasOidcStore: true };
+  }
+  const prefixedStoreKey = Object.keys(process.env).find(
+    (k) => k.endsWith("_BLOB_STORE_ID") && Boolean(process.env[k])
+  );
+  if (prefixedStoreKey) {
+    return { storeId: process.env[prefixedStoreKey], hasOidcStore: true };
   }
   return null;
 }
@@ -115,6 +125,7 @@ function getVaultCipherKey(usernameSlug: string): Buffer {
   const secretSeed =
     process.env.SYNC_ENCRYPTION_SECRET ||
     process.env.BLOB_READ_WRITE_TOKEN ||
+    process.env.BLOB_STORE_ID ||
     process.env.UPSTASH_REDIS_REST_TOKEN ||
     process.env.KV_REST_API_TOKEN ||
     process.env.GEMINI_API_KEY ||
@@ -188,6 +199,7 @@ async function readFromVercelBlob(
     prefix: pathname,
     limit: 5,
     token: blobCfg?.token,
+    storeId: blobCfg?.storeId,
   });
   const exact = listed.blobs.find((b) => b.pathname === pathname);
   if (!exact) return null;
@@ -198,6 +210,7 @@ async function readFromVercelBlob(
       access: "private",
       useCache: false,
       token: blobCfg?.token,
+      storeId: blobCfg?.storeId,
     });
     if (priv && priv.statusCode === 200 && priv.stream) {
       const text = await new Response(priv.stream).text();
@@ -232,6 +245,7 @@ async function writeToVercelBlob(
       contentType: "application/json",
       cacheControlMaxAge: 60,
       token: blobCfg?.token,
+      storeId: blobCfg?.storeId,
     });
   } catch {
     await put(pathname, encrypted, {
@@ -241,6 +255,7 @@ async function writeToVercelBlob(
       contentType: "application/json",
       cacheControlMaxAge: 60,
       token: blobCfg?.token,
+      storeId: blobCfg?.storeId,
     });
   }
 }
