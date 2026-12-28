@@ -42,3 +42,4 @@ next-env.d.ts
 
 # local dev sync vault
 .local-sync-vault.json
+Revision.exe
