@@ -22,15 +22,62 @@ export interface StoredAccountRecord {
 
 export type StorageBackendKind = "vercel-blob" | "upstash-redis" | "local-file" | "unconfigured";
 
-export function detectStorageBackend(): StorageBackendKind {
+function findBlobConfig(): { token?: string; hasOidcStore?: boolean } | null {
   if (process.env.BLOB_READ_WRITE_TOKEN) {
+    return { token: process.env.BLOB_READ_WRITE_TOKEN };
+  }
+  const prefixedTokenKey = Object.keys(process.env).find(
+    (k) => k.endsWith("_BLOB_READ_WRITE_TOKEN") && Boolean(process.env[k])
+  );
+  if (prefixedTokenKey) {
+    return { token: process.env[prefixedTokenKey] };
+  }
+  if (process.env.BLOB_STORE_ID && process.env.VERCEL_OIDC_TOKEN) {
+    return { hasOidcStore: true };
+  }
+  return null;
+}
+
+function getRedisCreds(): { url: string; token: string } {
+  if (
+    process.env.UPSTASH_REDIS_REST_URL &&
+    process.env.UPSTASH_REDIS_REST_TOKEN
+  ) {
+    return {
+      url: process.env.UPSTASH_REDIS_REST_URL,
+      token: process.env.UPSTASH_REDIS_REST_TOKEN,
+    };
+  }
+  if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
+    return {
+      url: process.env.KV_REST_API_URL,
+      token: process.env.KV_REST_API_TOKEN,
+    };
+  }
+  const urlKey = Object.keys(process.env).find(
+    (k) =>
+      (k.endsWith("_REDIS_REST_URL") || k.endsWith("_KV_REST_API_URL")) &&
+      Boolean(process.env[k])
+  );
+  if (urlKey) {
+    const prefix = urlKey.replace(/(REDIS_REST_URL|KV_REST_API_URL)$/, "");
+    const tokenVal =
+      process.env[`${prefix}REDIS_REST_TOKEN`] ||
+      process.env[`${prefix}KV_REST_API_TOKEN`] ||
+      "";
+    if (tokenVal) {
+      return { url: process.env[urlKey] || "", token: tokenVal };
+    }
+  }
+  return { url: "", token: "" };
+}
+
+export function detectStorageBackend(): StorageBackendKind {
+  if (findBlobConfig()) {
     return "vercel-blob";
   }
-  if (
-    (process.env.UPSTASH_REDIS_REST_URL &&
-      process.env.UPSTASH_REDIS_REST_TOKEN) ||
-    (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN)
-  ) {
+  const redis = getRedisCreds();
+  if (redis.url && redis.token) {
     return "upstash-redis";
   }
   if (process.env.NODE_ENV !== "production") {
@@ -135,14 +182,23 @@ function decryptVaultPayload(
 async function readFromVercelBlob(
   usernameSlug: string
 ): Promise<StoredAccountRecord | null> {
+  const blobCfg = findBlobConfig();
   const pathname = `revision-accounts/${usernameSlug}.enc.json`;
-  const listed = await list({ prefix: pathname, limit: 5 });
+  const listed = await list({
+    prefix: pathname,
+    limit: 5,
+    token: blobCfg?.token,
+  });
   const exact = listed.blobs.find((b) => b.pathname === pathname);
   if (!exact) return null;
 
   // Try private origin read first; fall back to cache-busted URL if store is public
   try {
-    const priv = await get(exact.url, { access: "private", useCache: false });
+    const priv = await get(exact.url, {
+      access: "private",
+      useCache: false,
+      token: blobCfg?.token,
+    });
     if (priv && priv.statusCode === 200 && priv.stream) {
       const text = await new Response(priv.stream).text();
       return decryptVaultPayload(usernameSlug, text);
@@ -164,6 +220,7 @@ async function writeToVercelBlob(
   usernameSlug: string,
   record: StoredAccountRecord
 ): Promise<void> {
+  const blobCfg = findBlobConfig();
   const pathname = `revision-accounts/${usernameSlug}.enc.json`;
   const encrypted = encryptVaultPayload(usernameSlug, record);
 
@@ -174,6 +231,7 @@ async function writeToVercelBlob(
       allowOverwrite: true,
       contentType: "application/json",
       cacheControlMaxAge: 60,
+      token: blobCfg?.token,
     });
   } catch {
     await put(pathname, encrypted, {
@@ -182,18 +240,12 @@ async function writeToVercelBlob(
       allowOverwrite: true,
       contentType: "application/json",
       cacheControlMaxAge: 60,
+      token: blobCfg?.token,
     });
   }
 }
 
 // --- Backend 2: Upstash Redis / Vercel KV ---
-function getRedisCreds() {
-  const url =
-    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
-  const token =
-    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
-  return { url, token };
-}
 
 async function readFromRedis(
   usernameSlug: string
