@@ -1,7 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 
-const MODEL = "gemini-helium";
-
+export type GeminiModel = "gemini-helium" | "gemini-3.5-flash-lite";
 export type ThinkingDepth = "minimal" | "low" | "medium" | "high";
 
 export function getGeminiClient(): GoogleGenAI {
@@ -28,12 +27,13 @@ function cleanJsonString(raw: string): string {
 export async function generateStructuredJson<T>(
   prompt: string,
   schema: Record<string, unknown>,
-  thinkingLevel: ThinkingDepth = "low"
+  thinkingLevel: ThinkingDepth = "low",
+  model: GeminiModel = "gemini-helium"
 ): Promise<T> {
   const ai = getGeminiClient();
 
   const response = await ai.interactions.create({
-    model: MODEL,
+    model,
     input: prompt,
     store: false,
     generation_config: {

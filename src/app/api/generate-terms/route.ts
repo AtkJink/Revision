@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
+import { streamJsonResponse } from "@/lib/stream-response";
 
 export const maxDuration = 60;
 
@@ -81,23 +82,26 @@ Instructions:
 2. Each \`definition\` must be concise, accurate, and phrased to earn full marks on a ${level || ""} mark scheme.
 3. Each \`examTip\` should highlight critical wording examiners look for or common traps to avoid.`;
 
-    const result = await generateStructuredJson<GeneratedTermsResponse>(
-      prompt,
-      TERMS_SCHEMA,
-      "minimal"
-    );
+    return streamJsonResponse(async () => {
+      const result = await generateStructuredJson<GeneratedTermsResponse>(
+        prompt,
+        TERMS_SCHEMA,
+        "minimal",
+        "gemini-3.5-flash-lite"
+      );
 
-    const enriched = (result.terms || []).map((t) => ({
-      id: crypto.randomUUID(),
-      term: t.term,
-      definition: t.definition,
-      examTip: t.examTip,
-      mastery: "untested" as const,
-      attemptsCount: 0,
-      correctCount: 0,
-    }));
+      const enriched = (result.terms || []).map((t) => ({
+        id: crypto.randomUUID(),
+        term: t.term,
+        definition: t.definition,
+        examTip: t.examTip,
+        mastery: "untested" as const,
+        attemptsCount: 0,
+        correctCount: 0,
+      }));
 
-    return NextResponse.json({ terms: enriched });
+      return { terms: enriched };
+    });
   } catch (error) {
     console.error("generate-terms error:", error);
     const message =

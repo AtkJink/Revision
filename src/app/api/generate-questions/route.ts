@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
+import { streamJsonResponse } from "@/lib/stream-response";
 
 export const maxDuration = 60;
 
@@ -127,30 +128,33 @@ Rules:
 2. Require full written explanations applying concepts and terminology (not bare 1-word definitions).
 3. Keep each \`expectedKeyPoints\` item concise (1 short sentence per mark).`;
 
-    const result = await generateStructuredJson<GeneratedQuestionsResponse>(
-      prompt,
-      QUESTIONS_SCHEMA,
-      "low"
-    );
+    return streamJsonResponse(async () => {
+      const result = await generateStructuredJson<GeneratedQuestionsResponse>(
+        prompt,
+        QUESTIONS_SCHEMA,
+        "low",
+        "gemini-helium"
+      );
 
-    const subTopicMap = new Map(subTopics.map((s) => [s.id, s]));
-    const enriched = result.questions.map((q) => {
-      const matched = subTopicMap.get(q.subTopicId) ?? subTopics[0];
-      return {
-        id: crypto.randomUUID(),
-        subTopicId: matched.id,
-        subTopicTitle: matched.title,
-        topicTitle: matched.topicTitle,
-        aspect: q.aspect || "Core Concept",
-        prompt: q.prompt,
-        maxMarks: Math.max(1, Math.min(10, q.maxMarks || 3)),
-        difficulty:
-          q.difficulty || (isDiagnostic ? "intermediate" : "extended"),
-        expectedKeyPoints: q.expectedKeyPoints || [],
-      };
+      const subTopicMap = new Map(subTopics.map((s) => [s.id, s]));
+      const enriched = result.questions.map((q) => {
+        const matched = subTopicMap.get(q.subTopicId) ?? subTopics[0];
+        return {
+          id: crypto.randomUUID(),
+          subTopicId: matched.id,
+          subTopicTitle: matched.title,
+          topicTitle: matched.topicTitle,
+          aspect: q.aspect || "Core Concept",
+          prompt: q.prompt,
+          maxMarks: Math.max(1, Math.min(10, q.maxMarks || 3)),
+          difficulty:
+            q.difficulty || (isDiagnostic ? "intermediate" : "extended"),
+          expectedKeyPoints: q.expectedKeyPoints || [],
+        };
+      });
+
+      return { questions: enriched };
     });
-
-    return NextResponse.json({ questions: enriched });
   } catch (error) {
     console.error("generate-questions error:", error);
     const message =

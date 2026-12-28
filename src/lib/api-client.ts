@@ -13,6 +13,59 @@ function isRetryableStatus(status: number): boolean {
   );
 }
 
+async function readNdjsonStream<TResponse>(res: Response): Promise<TResponse> {
+  if (!res.body) {
+    throw new Error("Empty response stream from server.");
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const msg = JSON.parse(trimmed) as {
+          type?: string;
+          data?: TResponse;
+          error?: string;
+        };
+        if (msg.type === "error") {
+          throw new Error(msg.error || "Server stream reported an error.");
+        }
+        if (msg.type === "result") {
+          return msg.data as TResponse;
+        }
+      }
+    }
+
+    if (done) {
+      const leftover = buffer.trim();
+      if (leftover) {
+        const msg = JSON.parse(leftover) as {
+          type?: string;
+          data?: TResponse;
+          error?: string;
+        };
+        if (msg.type === "error") {
+          throw new Error(msg.error || "Server stream reported an error.");
+        }
+        if (msg.type === "result") {
+          return msg.data as TResponse;
+        }
+      }
+      throw new Error("Stream ended before returning a result.");
+    }
+  }
+}
+
 export async function safePostJson<TResponse>(
   url: string,
   payload: unknown,
@@ -37,6 +90,11 @@ export async function safePostJson<TResponse>(
         body: JSON.stringify(payload),
         signal: options?.signal,
       });
+
+      const contentType = res.headers.get("content-type") || "";
+      if (res.ok && contentType.includes("application/x-ndjson")) {
+        return await readNdjsonStream<TResponse>(res);
+      }
 
       const rawText = await res.text();
       let parsed: unknown = null;
@@ -69,10 +127,13 @@ export async function safePostJson<TResponse>(
         const message =
           errObj?.error || `Request failed with HTTP status ${res.status}.`;
 
-        // Do not retry missing API key or 400 validation errors
         const isConfigError =
           res.status === 400 || message.includes("GEMINI_API_KEY");
-        if (!isConfigError && attempt < maxRetries && isRetryableStatus(res.status)) {
+        if (
+          !isConfigError &&
+          attempt < maxRetries &&
+          isRetryableStatus(res.status)
+        ) {
           options?.onRetry?.(attempt + 1, message);
           await sleep(1400 * (attempt + 1));
           continue;

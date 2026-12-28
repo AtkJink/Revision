@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
+import { streamJsonResponse } from "@/lib/stream-response";
 
 export const maxDuration = 60;
 
@@ -138,13 +139,14 @@ Instructions:
 2. Stay strictly within syllabus boundaries — do not invent obscure off-syllabus items.
 3. For each sub-topic, list 4 to 6 essential technical terms (\`keyTerms\`).`;
 
-      const detail = await generateStructuredJson<TopicDetailResponse>(
-        prompt,
-        TOPIC_DETAIL_SCHEMA,
-        "minimal"
+      return streamJsonResponse(() =>
+        generateStructuredJson<TopicDetailResponse>(
+          prompt,
+          TOPIC_DETAIL_SCHEMA,
+          "minimal",
+          "gemini-3.5-flash-lite"
+        )
       );
-
-      return NextResponse.json(detail);
     }
 
     // Default / "outline" mode: fast extraction of main topics
@@ -174,13 +176,14 @@ Instructions:
 1. Organize the requested material into clear, non-overlapping main syllabus topics (typically 2 to 8 main topics depending on the breadth of input).
 2. Give each main topic a concise title and a 1-sentence description of its scope.`;
 
-    const outline = await generateStructuredJson<OutlineResponse>(
-      outlinePrompt,
-      OUTLINE_SCHEMA,
-      "minimal"
+    return streamJsonResponse(() =>
+      generateStructuredJson<OutlineResponse>(
+        outlinePrompt,
+        OUTLINE_SCHEMA,
+        "minimal",
+        "gemini-3.5-flash-lite"
+      )
     );
-
-    return NextResponse.json(outline);
   } catch (error) {
     console.error("generate-checklist error:", error);
     const message =

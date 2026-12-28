@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateStructuredJson } from "@/lib/gemini";
+import { streamJsonResponse } from "@/lib/stream-response";
 
 export const maxDuration = 60;
 
@@ -140,40 +141,43 @@ Guidelines:
 2. Escalate parts naturally: (a) 2–3m direct application, (b) 3–5m data/mechanism analysis, (c) 5–8m extended synthesis/evaluation.
 3. NEVER use multiple choice. Assign each part its primary \`subTopicId\` from above.`;
 
-    const result = await generateStructuredJson<GeneratedExamScenario>(
-      prompt,
-      EXAM_SCENARIO_SCHEMA,
-      "low"
-    );
+    return streamJsonResponse(async () => {
+      const result = await generateStructuredJson<GeneratedExamScenario>(
+        prompt,
+        EXAM_SCENARIO_SCHEMA,
+        "low",
+        "gemini-helium"
+      );
 
-    const subMap = new Map(subTopics.map((s) => [s.id, s]));
-    const parts = (result.parts || []).map((p, idx) => {
-      const matched = subMap.get(p.subTopicId) ?? subTopics[idx % subTopics.length];
-      const marks = Math.max(1, Math.min(10, p.maxMarks || 4));
+      const subMap = new Map(subTopics.map((s) => [s.id, s]));
+      const parts = (result.parts || []).map((p, idx) => {
+        const matched = subMap.get(p.subTopicId) ?? subTopics[idx % subTopics.length];
+        const marks = Math.max(1, Math.min(10, p.maxMarks || 4));
+        return {
+          id: crypto.randomUUID(),
+          label: p.label || `(${String.fromCharCode(97 + idx)})`,
+          subTopicId: matched.id,
+          subTopicTitle: matched.title,
+          prompt: p.prompt,
+          maxMarks: marks,
+          expectedKeyPoints: p.expectedKeyPoints || [],
+        };
+      });
+
+      const totalMarks = parts.reduce((sum, p) => sum + p.maxMarks, 0);
+
       return {
-        id: crypto.randomUUID(),
-        label: p.label || `(${String.fromCharCode(97 + idx)})`,
-        subTopicId: matched.id,
-        subTopicTitle: matched.title,
-        prompt: p.prompt,
-        maxMarks: marks,
-        expectedKeyPoints: p.expectedKeyPoints || [],
+        scenarioQuestion: {
+          id: crypto.randomUUID(),
+          questionNumber: questionNumber || 1,
+          title: result.title,
+          topicFocus: result.topicFocus,
+          scenario: result.scenario,
+          dataOrContext: result.dataOrContext || undefined,
+          totalMarks,
+          parts,
+        },
       };
-    });
-
-    const totalMarks = parts.reduce((sum, p) => sum + p.maxMarks, 0);
-
-    return NextResponse.json({
-      scenarioQuestion: {
-        id: crypto.randomUUID(),
-        questionNumber: questionNumber || 1,
-        title: result.title,
-        topicFocus: result.topicFocus,
-        scenario: result.scenario,
-        dataOrContext: result.dataOrContext || undefined,
-        totalMarks,
-        parts,
-      },
     });
   } catch (error) {
     console.error("generate-exam error:", error);
