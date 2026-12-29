@@ -12,6 +12,7 @@ import {
   Lock,
   Layers,
   FastForward,
+  SkipForward,
 } from "lucide-react";
 
 interface GradeAnswerResult {
@@ -39,6 +40,8 @@ interface WrittenQuestionCardProps {
     questionNumber: number
   ) => void;
   onGradingChange?: (isGrading: boolean) => void;
+  onSkip?: () => void;
+  isReviewingSkipped?: boolean;
   isLast: boolean;
 }
 
@@ -54,6 +57,8 @@ export function WrittenQuestionCard({
   onNext,
   onQueueBackgroundGrade,
   onGradingChange,
+  onSkip,
+  isReviewingSkipped = false,
   isLast,
 }: WrittenQuestionCardProps) {
   const [answer, setAnswer] = useState("");
@@ -142,6 +147,11 @@ export function WrittenQuestionCard({
           <span className="rounded-full border border-indigo-500/30 bg-indigo-500/15 px-3 py-1 text-xs font-semibold text-indigo-300">
             {question.maxMarks} {question.maxMarks === 1 ? "mark" : "marks"}
           </span>
+          {isReviewingSkipped && (
+            <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-300">
+              Skipped
+            </span>
+          )}
           {!result && (
             <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-950/80 px-2.5 py-1 text-xs text-zinc-400">
               <Lock className="h-3 w-3 text-zinc-500" /> Closed-book
@@ -207,6 +217,18 @@ export function WrittenQuestionCard({
             </p>
 
             <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-2.5">
+              {onSkip && !isReviewingSkipped && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={onSkip}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-40 sm:w-auto sm:py-2.5"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Skip for Later
+                </button>
+              )}
+
               <button
                 type="submit"
                 disabled={!answer.trim() || submitting}

@@ -89,6 +89,9 @@ export function normalizeLearnerSet(raw: Partial<LearnerSet>): LearnerSet {
       : inferredGeneratedIds,
     diagnosticIndex:
       typeof raw.diagnosticIndex === "number" ? raw.diagnosticIndex : 0,
+    diagnosticSkippedIds: Array.isArray(raw.diagnosticSkippedIds)
+      ? raw.diagnosticSkippedIds
+      : [],
     attempts: Array.isArray(raw.attempts) ? raw.attempts : [],
     examAttempts: Array.isArray(raw.examAttempts) ? raw.examAttempts : [],
     preloadedExamScenarios: Array.isArray(raw.preloadedExamScenarios)

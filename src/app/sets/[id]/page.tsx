@@ -39,6 +39,10 @@ import {
   BackgroundMarkingTray,
   QueuedGradingJob,
 } from "@/components/BackgroundMarkingTray";
+import {
+  SkippedQuestionEntry,
+  SkippedQuestionsHud,
+} from "@/components/SkippedQuestionsHud";
 import { AccountSyncButton } from "@/components/AccountSyncModal";
 import { HistoryAnalyticsView } from "@/components/HistoryAnalyticsView";
 import {
@@ -113,6 +117,8 @@ function LearnerSetContent() {
   >([]);
   const [showDiagnosticQuizRunner, setShowDiagnosticQuizRunner] =
     useState(false);
+  const [reviewingDiagnosticSkippedId, setReviewingDiagnosticSkippedId] =
+    useState<string | null>(null);
 
   // Sequential Background Marking Queue + Inline Grading Lock
   const [isInlineGrading, setIsInlineGrading] = useState(false);
@@ -132,6 +138,10 @@ function LearnerSetContent() {
   );
   const [revisionQuestions, setRevisionQuestions] = useState<Question[]>([]);
   const [revisionIndex, setRevisionIndex] = useState(0);
+  const [revisionSkippedIds, setRevisionSkippedIds] = useState<string[]>([]);
+  const [reviewingRevisionSkippedId, setReviewingRevisionSkippedId] = useState<
+    string | null
+  >(null);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -145,7 +155,8 @@ function LearnerSetContent() {
         setSet(loaded);
         if (
           loaded &&
-          loaded.diagnosticQuestions.length > loaded.diagnosticIndex
+          (loaded.diagnosticQuestions.length > loaded.diagnosticIndex ||
+            (loaded.diagnosticSkippedIds?.length || 0) > 0)
         ) {
           setShowDiagnosticQuizRunner(true);
         }
@@ -643,8 +654,10 @@ function LearnerSetContent() {
       diagnosticQuestions: [],
       diagnosticGeneratedSubTopicIds: [],
       diagnosticIndex: 0,
+      diagnosticSkippedIds: [],
       diagnosticCompleted: false,
     }));
+    setReviewingDiagnosticSkippedId(null);
     setGradingJobs([]);
     setShowDiagnosticQuizRunner(false);
   }
@@ -666,6 +679,8 @@ function LearnerSetContent() {
     setError(null);
     setRevisionQuestions([]);
     setRevisionIndex(0);
+    setRevisionSkippedIds([]);
+    setReviewingRevisionSkippedId(null);
 
     const matrix: ActivityMatrixItem[] = targets.map((s) => ({
       id: s.id,
@@ -734,32 +749,141 @@ function LearnerSetContent() {
     setLoadingRevision(false);
   }
 
-  function handleDiagnosticNext() {
+  function handleDiagnosticSkip() {
     if (!set) return;
+    const currentQ = set.diagnosticQuestions[set.diagnosticIndex];
+    if (!currentQ) return;
+
     const nextIdx = set.diagnosticIndex + 1;
     const allSubsGenerated = ungeneratedDiagnosticSubs.length === 0;
     const reachedEndOfGenerated = nextIdx >= set.diagnosticQuestions.length;
 
+    updateSetFunctional((prev) => {
+      const nextSkipped = Array.from(
+        new Set([...(prev.diagnosticSkippedIds || []), currentQ.id])
+      );
+      return {
+        ...prev,
+        diagnosticIndex: nextIdx,
+        diagnosticSkippedIds: nextSkipped,
+        diagnosticCompleted: false,
+      };
+    });
+
+    if (reachedEndOfGenerated && !allSubsGenerated) {
+      generateDiagnosticChunks(1, true);
+    } else if (reachedEndOfGenerated && allSubsGenerated) {
+      setReviewingDiagnosticSkippedId(currentQ.id);
+    }
+  }
+
+  function handleDiagnosticNext() {
+    if (!set) return;
+
+    // If answering a previously skipped question, remove it from skippedIds
+    if (reviewingDiagnosticSkippedId) {
+      const remainingSkipped = (set.diagnosticSkippedIds || []).filter(
+        (id) => id !== reviewingDiagnosticSkippedId
+      );
+      const allSubsGenerated = ungeneratedDiagnosticSubs.length === 0;
+      const reachedEnd = set.diagnosticIndex >= set.diagnosticQuestions.length;
+
+      updateSetFunctional((prev) => ({
+        ...prev,
+        diagnosticSkippedIds: remainingSkipped,
+        diagnosticCompleted:
+          allSubsGenerated && reachedEnd && remainingSkipped.length === 0,
+      }));
+
+      if (!reachedEnd) {
+        // Return automatically to the current frontier question
+        setReviewingDiagnosticSkippedId(null);
+      } else if (remainingSkipped.length > 0) {
+        setReviewingDiagnosticSkippedId(remainingSkipped[0]);
+      } else {
+        setReviewingDiagnosticSkippedId(null);
+        setShowDiagnosticQuizRunner(false);
+      }
+      return;
+    }
+
+    const nextIdx = set.diagnosticIndex + 1;
+    const allSubsGenerated = ungeneratedDiagnosticSubs.length === 0;
+    const reachedEndOfGenerated = nextIdx >= set.diagnosticQuestions.length;
+    const remainingSkipped = set.diagnosticSkippedIds || [];
+
     updateSetFunctional((prev) => ({
       ...prev,
       diagnosticIndex: nextIdx,
-      diagnosticCompleted: allSubsGenerated && reachedEndOfGenerated,
+      diagnosticCompleted:
+        allSubsGenerated &&
+        reachedEndOfGenerated &&
+        remainingSkipped.length === 0,
     }));
 
     if (reachedEndOfGenerated) {
       if (!allSubsGenerated) {
         generateDiagnosticChunks(1, true);
+      } else if (remainingSkipped.length > 0) {
+        setReviewingDiagnosticSkippedId(remainingSkipped[0]);
       } else {
         setShowDiagnosticQuizRunner(false);
       }
     }
   }
 
-  function handleRevisionNext() {
+  function handleDiagnosticFinishSkippingRemaining() {
+    updateSetFunctional((prev) => ({
+      ...prev,
+      diagnosticSkippedIds: [],
+      diagnosticCompleted: true,
+    }));
+    setReviewingDiagnosticSkippedId(null);
+    setShowDiagnosticQuizRunner(false);
+  }
+
+  function handleRevisionSkip() {
+    const currentQ = revisionQuestions[revisionIndex];
+    if (!currentQ) return;
+    const nextSkipped = Array.from(new Set([...revisionSkippedIds, currentQ.id]));
+    setRevisionSkippedIds(nextSkipped);
+
     const nextIdx = revisionIndex + 1;
     if (nextIdx >= revisionQuestions.length) {
-      setRevisionQuestions([]);
-      setRevisionIndex(0);
+      setRevisionIndex(revisionQuestions.length);
+      setReviewingRevisionSkippedId(nextSkipped[0]);
+    } else {
+      setRevisionIndex(nextIdx);
+    }
+  }
+
+  function handleRevisionNext() {
+    if (reviewingRevisionSkippedId) {
+      const remaining = revisionSkippedIds.filter(
+        (id) => id !== reviewingRevisionSkippedId
+      );
+      setRevisionSkippedIds(remaining);
+      if (revisionIndex < revisionQuestions.length) {
+        setReviewingRevisionSkippedId(null);
+      } else if (remaining.length > 0) {
+        setReviewingRevisionSkippedId(remaining[0]);
+      } else {
+        setReviewingRevisionSkippedId(null);
+        setRevisionQuestions([]);
+        setRevisionIndex(0);
+      }
+      return;
+    }
+
+    const nextIdx = revisionIndex + 1;
+    if (nextIdx >= revisionQuestions.length) {
+      if (revisionSkippedIds.length > 0) {
+        setRevisionIndex(revisionQuestions.length);
+        setReviewingRevisionSkippedId(revisionSkippedIds[0]);
+      } else {
+        setRevisionQuestions([]);
+        setRevisionIndex(0);
+      }
     } else {
       setRevisionIndex(nextIdx);
     }
@@ -792,6 +916,54 @@ function LearnerSetContent() {
     0,
     set.diagnosticQuestions.length - set.diagnosticIndex
   );
+  const diagnosticSkippedEntries: SkippedQuestionEntry[] = (
+    set.diagnosticSkippedIds || []
+  )
+    .map((id) => {
+      const idx = set.diagnosticQuestions.findIndex((q) => q.id === id);
+      if (idx < 0) return null;
+      return {
+        question: set.diagnosticQuestions[idx],
+        questionNumber: idx + 1,
+      };
+    })
+    .filter((x): x is SkippedQuestionEntry => x !== null);
+
+  const activeDiagnosticItem: SkippedQuestionEntry | null =
+    reviewingDiagnosticSkippedId
+      ? diagnosticSkippedEntries.find(
+          (e) => e.question.id === reviewingDiagnosticSkippedId
+        ) ?? null
+      : set.diagnosticQuestions[set.diagnosticIndex]
+      ? {
+          question: set.diagnosticQuestions[set.diagnosticIndex],
+          questionNumber: set.diagnosticIndex + 1,
+        }
+      : null;
+
+  const revisionSkippedEntries: SkippedQuestionEntry[] = revisionSkippedIds
+    .map((id) => {
+      const idx = revisionQuestions.findIndex((q) => q.id === id);
+      if (idx < 0) return null;
+      return {
+        question: revisionQuestions[idx],
+        questionNumber: idx + 1,
+      };
+    })
+    .filter((x): x is SkippedQuestionEntry => x !== null);
+
+  const activeRevisionItem: SkippedQuestionEntry | null =
+    reviewingRevisionSkippedId
+      ? revisionSkippedEntries.find(
+          (e) => e.question.id === reviewingRevisionSkippedId
+        ) ?? null
+      : revisionQuestions[revisionIndex]
+      ? {
+          question: revisionQuestions[revisionIndex],
+          questionNumber: revisionIndex + 1,
+        }
+      : null;
+
   const generatedSubCount =
     allSubTopics.length - ungeneratedDiagnosticSubs.length;
   const estimatedTotalQuestions = Math.max(
@@ -1192,7 +1364,7 @@ function LearnerSetContent() {
                   setPausingDiagnostic(true);
                 }}
               />
-            ) : showDiagnosticQuizRunner && readyUnansweredCount > 0 ? (
+            ) : showDiagnosticQuizRunner && activeDiagnosticItem ? (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/80 px-5 py-3">
                   <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">
@@ -1221,10 +1393,36 @@ function LearnerSetContent() {
                   </button>
                 </div>
 
+                <SkippedQuestionsHud
+                  skippedEntries={diagnosticSkippedEntries}
+                  activeSkippedId={
+                    reviewingDiagnosticSkippedId &&
+                    diagnosticSkippedEntries.some(
+                      (e) => e.question.id === reviewingDiagnosticSkippedId
+                    )
+                      ? reviewingDiagnosticSkippedId
+                      : null
+                  }
+                  currentFrontierNumber={
+                    set.diagnosticIndex < set.diagnosticQuestions.length
+                      ? set.diagnosticIndex + 1
+                      : null
+                  }
+                  onSelectSkipped={(qId) =>
+                    setReviewingDiagnosticSkippedId(qId)
+                  }
+                  onReturnToCurrent={() =>
+                    setReviewingDiagnosticSkippedId(null)
+                  }
+                  onFinishSkippingRemaining={
+                    handleDiagnosticFinishSkippingRemaining
+                  }
+                />
+
                 <WrittenQuestionCard
-                  key={set.diagnosticQuestions[set.diagnosticIndex].id}
-                  question={set.diagnosticQuestions[set.diagnosticIndex]}
-                  questionNumber={set.diagnosticIndex + 1}
+                  key={activeDiagnosticItem.question.id}
+                  question={activeDiagnosticItem.question}
+                  questionNumber={activeDiagnosticItem.questionNumber}
                   totalQuestions={estimatedTotalQuestions}
                   level={set.level}
                   subject={set.subject}
@@ -1235,10 +1433,17 @@ function LearnerSetContent() {
                     enqueueBackgroundGrade(q, ans, qNum, "diagnostic")
                   }
                   onGraded={handleAttemptGraded}
+                  onSkip={handleDiagnosticSkip}
+                  isReviewingSkipped={Boolean(reviewingDiagnosticSkippedId)}
                   onNext={handleDiagnosticNext}
                   isLast={
                     ungeneratedDiagnosticSubs.length === 0 &&
-                    set.diagnosticIndex + 1 >= set.diagnosticQuestions.length
+                    (reviewingDiagnosticSkippedId
+                      ? diagnosticSkippedEntries.length <= 1 &&
+                        set.diagnosticIndex >= set.diagnosticQuestions.length
+                      : set.diagnosticIndex + 1 >=
+                          set.diagnosticQuestions.length &&
+                        diagnosticSkippedEntries.length === 0)
                   }
                 />
               </div>
@@ -1433,24 +1638,61 @@ function LearnerSetContent() {
                 ]}
                 matrixItems={revisionMatrix}
               />
-            ) : revisionQuestions.length > 0 ? (
-              <WrittenQuestionCard
-                key={revisionQuestions[revisionIndex].id}
-                question={revisionQuestions[revisionIndex]}
-                questionNumber={revisionIndex + 1}
-                totalQuestions={revisionQuestions.length}
-                level={set.level}
-                subject={set.subject}
-                examBoard={set.examBoard}
-                mode="revision"
-                onGradingChange={setIsInlineGrading}
-                onQueueBackgroundGrade={(q, ans, qNum) =>
-                  enqueueBackgroundGrade(q, ans, qNum, "revision")
-                }
-                onGraded={handleAttemptGraded}
-                onNext={handleRevisionNext}
-                isLast={revisionIndex + 1 >= revisionQuestions.length}
-              />
+            ) : activeRevisionItem ? (
+              <div className="space-y-4">
+                <SkippedQuestionsHud
+                  skippedEntries={revisionSkippedEntries}
+                  activeSkippedId={
+                    reviewingRevisionSkippedId &&
+                    revisionSkippedEntries.some(
+                      (e) => e.question.id === reviewingRevisionSkippedId
+                    )
+                      ? reviewingRevisionSkippedId
+                      : null
+                  }
+                  currentFrontierNumber={
+                    revisionIndex < revisionQuestions.length
+                      ? revisionIndex + 1
+                      : null
+                  }
+                  onSelectSkipped={(qId) =>
+                    setReviewingRevisionSkippedId(qId)
+                  }
+                  onReturnToCurrent={() => setReviewingRevisionSkippedId(null)}
+                  onFinishSkippingRemaining={() => {
+                    setRevisionSkippedIds([]);
+                    setReviewingRevisionSkippedId(null);
+                    setRevisionQuestions([]);
+                    setRevisionIndex(0);
+                  }}
+                />
+
+                <WrittenQuestionCard
+                  key={activeRevisionItem.question.id}
+                  question={activeRevisionItem.question}
+                  questionNumber={activeRevisionItem.questionNumber}
+                  totalQuestions={revisionQuestions.length}
+                  level={set.level}
+                  subject={set.subject}
+                  examBoard={set.examBoard}
+                  mode="revision"
+                  onGradingChange={setIsInlineGrading}
+                  onQueueBackgroundGrade={(q, ans, qNum) =>
+                    enqueueBackgroundGrade(q, ans, qNum, "revision")
+                  }
+                  onGraded={handleAttemptGraded}
+                  onSkip={handleRevisionSkip}
+                  isReviewingSkipped={Boolean(reviewingRevisionSkippedId)}
+                  onNext={handleRevisionNext}
+                  isLast={
+                    reviewingRevisionSkippedId
+                      ? revisionSkippedEntries.length <= 1 &&
+                        revisionIndex >= revisionQuestions.length
+                      : revisionIndex + 1 >= revisionQuestions.length &&
+                        revisionSkippedEntries.length === 0
+                  }
+                />
+              </div>
             ) : (
               <div className="rounded-3xl border border-zinc-800 bg-zinc-900/80 p-8 shadow-xl">
                 <div className="flex flex-wrap items-center justify-between gap-4">

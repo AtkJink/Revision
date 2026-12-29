@@ -134,6 +134,7 @@ export interface LearnerSet {
   diagnosticQuestions: Question[];
   diagnosticGeneratedSubTopicIds: string[];
   diagnosticIndex: number;
+  diagnosticSkippedIds?: string[];
   attempts: QuestionAttempt[];
   examAttempts: ExamSessionAttempt[];
   preloadedExamScenarios?: ExamScenarioQuestion[];
